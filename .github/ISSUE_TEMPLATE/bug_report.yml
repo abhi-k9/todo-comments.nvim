@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Before** reporting an issue, make sure to read the [documentation](https://github.com/folke/todo-comments.nvim)
+        **Before** reporting an issue, make sure to read the [documentation](https://github.com/abhi-k9/todo-comments.nvim)
         and search [existing issues](https://github.com/folke/todo-comments.nvim/issues).
 
         Usage questions such as ***"How do I...?"*** belong in [Discussions](https://github.com/folke/todo-comments.nvim/discussions) and will be closed.
@@ -67,7 +67,7 @@ body:
 
         require("lazy.minit").repro({
           spec = {
-            { "folke/todo-comments.nvim", opts = {} },
+            { "abhi-k9/todo-comments.nvim", opts = {} },
             -- add any other plugins here
           },
         })

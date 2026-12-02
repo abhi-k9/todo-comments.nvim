@@ -16,11 +16,7 @@ M.source = {
   supports_live = true,
   search = function(picker)
     local opts = picker.opts --[[@as snacks.picker.todo.Config]]
-    ---@type string[]
-    local keywords = vim.tbl_filter(function(kw)
-      return Config.keywords[kw]
-    end, opts.keywords or vim.tbl_keys(Config.keywords))
-    return ({ Config.search_regex(keywords) })[1]
+    return Config.search_regex(opts.keywords)
   end,
   ---@param item snacks.picker.Item
   ---@param picker snacks.Picker

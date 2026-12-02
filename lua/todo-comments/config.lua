@@ -20,7 +20,7 @@ local defaults = {
     FIX = {
       icon = " ", -- icon used for the sign, and in search results
       color = "error", -- can be a hex color, or a named color (see below)
-      alt = { "FIXME", "BUG", "FIXIT", "ISSUE" }, -- a set of other keywords that all map to this FIX keywords
+      alt = { "FIXME", "BUG", "FIXIT", "ISSUE" }, -- a set of other keywords that map to FIX
       -- signs = false, -- configure signs for some keywords individually
     },
     TODO = { icon = " ", color = "info" },
@@ -40,22 +40,22 @@ local defaults = {
   -- * keyword: highlights of the keyword
   -- * after: highlights after the keyword (todo text)
   highlight = {
-    multiline = true, -- enable multine todo comments
+    multiline = true, -- enable multiline todo comments
     multiline_pattern = "^.", -- lua pattern to match the next multiline from the start of the matched keyword
     multiline_context = 10, -- extra lines that will be re-evaluated when changing a line
     before = "", -- "fg" or "bg" or empty
-    keyword = "wide", -- "fg", "bg", "wide" or empty. (wide is the same as bg, but will also highlight surrounding characters)
+    keyword = "wide", -- "fg", "bg", "wide", "wide_bg", "wide_fg" or empty. Wide styles include adjacent text.
     after = "fg", -- "fg" or "bg" or empty
     -- pattern can be a string, or a table of regexes that will be checked
-    pattern = [[.*<(KEYWORDS)\s*:]], -- pattern or table of patterns, used for highlightng (vim regex)
-    -- pattern = { [[.*<(KEYWORDS)\s*:]], [[.*\@(KEYWORDS)\s*]] }, -- pattern used for highlightng (vim regex)
-    comments_only = true, -- uses treesitter to match keywords in comments only
+    pattern = [[.*<(KEYWORDS)\s*:]], -- pattern or table of patterns, used for highlighting (vim regex)
+    -- pattern = { [[.*<(KEYWORDS)\s*:]], [[.*\@(KEYWORDS)\s*]] }, -- pattern used for highlighting (vim regex)
+    comments_only = true, -- use Tree-sitter or Vim syntax to recognize comments
     max_line_len = 400, -- ignore lines longer than this
     exclude = {}, -- list of file types to exclude highlighting
-    throttle = 200,
+    throttle = 200, -- milliseconds between redraws
   },
   -- list of named colors where we try to extract the guifg from the
-  -- list of hilight groups or use the hex color if hl not found as a fallback
+  -- list of highlight groups or use the hex color if hl not found as a fallback
   colors = {
     error = { "DiagnosticError", "ErrorMsg", "#DC2626" },
     warning = { "DiagnosticWarn", "WarningMsg", "#FBBF24" },
@@ -84,7 +84,7 @@ M._options = nil
 
 function M.setup(options)
   if vim.fn.has("nvim-0.8.0") == 0 then
-    error("todo-comments needs Neovim >= 0.8.0. Use the 'neovim-pre-0.8.0' branch for older versions")
+    error("todo-comments needs Neovim >= 0.8.0. Install a supported Neovim version")
   end
   M._options = options
   if vim.api.nvim_get_vvar("vim_did_enter") == 0 then
@@ -99,11 +99,12 @@ end
 function M._setup()
   M.options = vim.tbl_deep_extend("force", {}, defaults, M.options or {}, M._options or {})
 
-  -- -- keywords should always be fully overriden
+  -- Replace the keyword table when merging is disabled.
   if M._options and M._options.keywords and M._options.merge_keywords == false then
     M.options.keywords = M._options.keywords
   end
 
+  M.keywords = {}
   for kw, opts in pairs(M.options.keywords) do
     M.keywords[kw] = kw
     for _, alt in pairs(opts.alt or {}) do
@@ -120,7 +121,18 @@ function M._setup()
   end
 
   function M.search_regex(keywords)
-    return M.options.search.pattern:gsub("KEYWORDS", tags(keywords))
+    if type(keywords) == "string" then
+      keywords = vim.split(keywords, ",", { plain = true })
+    end
+    if keywords then
+      keywords = vim.tbl_filter(function(kw)
+        return M.keywords[kw] ~= nil
+      end, keywords)
+      if #keywords == 0 then
+        return [[\b\B]] -- No position can meet both boundary conditions.
+      end
+    end
+    return (M.options.search.pattern:gsub("KEYWORDS", tags(keywords)))
   end
 
   M.hl_regex = {}
