@@ -4,18 +4,6 @@ local Util = require("todo-comments.util")
 
 local M = {}
 
-local function keywords_filter(opts_keywords)
-  assert(not opts_keywords or type(opts_keywords) == "string", "'keywords' must be a comma separated string or nil")
-  local all_keywords = vim.tbl_keys(Config.keywords)
-  if not opts_keywords then
-    return all_keywords
-  end
-  local filters = vim.split(opts_keywords, ",")
-  return vim.tbl_filter(function(kw)
-    return vim.tbl_contains(filters, kw)
-  end, all_keywords)
-end
-
 function M.process(lines)
   local results = {}
   for _, line in pairs(lines) do
@@ -67,7 +55,7 @@ function M.search(cb, opts)
 
   local args = {}
   vim.list_extend(args, Config.options.search.args)
-  vim.list_extend(args, { Config.search_regex(keywords_filter(opts.keywords)), opts.cwd })
+  vim.list_extend(args, { Config.search_regex(opts.keywords), opts.cwd })
 
   Job:new({
     command = command,
@@ -106,23 +94,30 @@ end
 
 function M.setlist(opts, use_loclist)
   opts = parse_opts(opts) or {}
-  opts.open = (opts.open ~= nil and { opts.open } or { true })[1]
+  local owner = vim.api.nvim_get_current_win()
   M.search(function(results)
     if use_loclist then
-      vim.fn.setloclist(0, {}, " ", { title = "Todo", id = "$", items = results })
+      if not vim.api.nvim_win_is_valid(owner) then
+        return
+      end
+      vim.fn.setloclist(owner, {}, " ", { title = "Todo", id = "$", items = results })
     else
       vim.fn.setqflist({}, " ", { title = "Todo", id = "$", items = results })
     end
-    if opts.open then
-      if use_loclist then
+    if opts.open ~= false then
+      if not use_loclist then
+        vim.cmd([[copen]])
+      elseif owner == vim.api.nvim_get_current_win() then
         vim.cmd([[lopen]])
       else
-        vim.cmd([[copen]])
+        vim.api.nvim_win_call(owner, function()
+          vim.cmd([[lopen]])
+        end)
       end
     end
-    local win = vim.fn.getqflist({ winid = true })
-    if win.winid ~= 0 then
-      Highlight.attach(win.winid, true)
+    local list = use_loclist and vim.fn.getloclist(owner, { winid = 0 }) or vim.fn.getqflist({ winid = 0 })
+    if list.winid ~= 0 then
+      Highlight.attach(list.winid, true)
     end
   end, opts)
 end

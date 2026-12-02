@@ -1,6 +1,3 @@
--- FIX: dddddd
--- TODO: foobar
--- dddddd
 local Config = require("todo-comments.config")
 
 ---@module 'uv'
@@ -8,31 +5,13 @@ local Config = require("todo-comments.config")
 local M = {}
 M.enabled = false
 M.bufs = {} ---@type table<number, boolean>
-M.wins = {} ---@type table<number, boolean>
-
--- PERF: fully optimised
--- FIX: ddddddasdasdasdasdasda
--- PERF: dddd
--- ddddd
--- dddddd
--- ddddddd
--- FIXME: dddddd
--- FIX: ddd
--- HACK: hmmm, this looks a bit funky
--- TODO: What else?
--- NOTE: adding a note
---
--- FIX: this needs fixing
--- WARNING: ???
--- FIX: ddddd
---       continuation
--- @TODO foobar
--- @hack foobar
-
 ---@type table<number, {valid: table<number, boolean>}>
 M.state = {}
 ---@type uv.uv_timer_t?
-M.timer = assert(vim.uv.new_timer())
+M.timer = assert((vim.uv or vim.loop).new_timer())
+
+-- A parser can outlive a stop/start cycle. Register its callbacks only once.
+local watched_trees = setmetatable({}, { __mode = "k" })
 
 ---@return number? start, number? finish, string? kw
 function M.match(str, patterns)
@@ -43,7 +22,7 @@ function M.match(str, patterns)
   end
 
   patterns = patterns or Config.hl_regex
-  if not type(patterns) == "table" then
+  if type(patterns) ~= "table" then
     patterns = { patterns }
   end
 
@@ -58,21 +37,22 @@ function M.match(str, patterns)
   end
 end
 
--- This method returns nil if this buf doesn't have a treesitter parser
---- @return boolean? true or false otherwise
+--- Check a zero-based byte position using Tree-sitter or Vim syntax.
+---@return boolean
 function M.is_comment(buf, row, col)
   if vim.treesitter.highlighter.active[buf] then
     local captures = vim.treesitter.get_captures_at_pos(buf, row, col)
     for _, c in ipairs(captures) do
-      if c.capture == "comment" then
+      if c.capture == "comment" or c.capture:match("^comment%.") then
         return true
       end
     end
+    return false
   else
     local win = vim.fn.bufwinid(buf)
     return win ~= -1
       and vim.api.nvim_win_call(win, function()
-        for _, i1 in ipairs(vim.fn.synstack(row + 1, col)) do
+        for _, i1 in ipairs(vim.fn.synstack(row + 1, col + 1)) do
           local i2 = vim.fn.synIDtrans(i1)
           local n1 = vim.fn.synIDattr(i1, "name")
           local n2 = vim.fn.synIDattr(i2, "name")
@@ -80,6 +60,7 @@ function M.is_comment(buf, row, col)
             return true
           end
         end
+        return false
       end)
   end
 end
@@ -107,7 +88,10 @@ end
 
 ---@param buf number
 function M.invalidate(buf, first, last)
-  local state = M.get_state(buf)
+  local state = M.state[buf]
+  if not state then
+    return
+  end
   if first == 0 and last == -1 then
     state.valid = {}
   else
@@ -121,7 +105,7 @@ function M.invalidate(buf, first, last)
 end
 
 function M.update()
-  if not M.timer:is_active() then
+  if M.enabled and not M.timer:is_active() then
     M.timer:start(Config.options.highlight.throttle, 0, vim.schedule_wrap(M._update))
   end
 end
@@ -133,7 +117,7 @@ function M._update()
       local wins = vim.fn.win_findbuf(buf)
       for _, win in pairs(wins) do
         local first = vim.fn.line("w0", win) - 1
-        local last = vim.fn.line("w$", win)
+        local last = vim.fn.line("w$", win) - 1
         for i = first, last do
           if not state.valid[i] then
             todo[i] = true
@@ -206,7 +190,7 @@ function M.highlight(buf, first, last, _event)
 
     if not kw and last_match and Config.options.highlight.multiline then
       if
-        M.is_comment(buf, lnum, last_match.start)
+        M.is_comment(buf, lnum, last_match.start - 1)
         and line:find(Config.options.highlight.multiline_pattern, last_match.start)
       then
         kw = last_match.kw
@@ -243,9 +227,9 @@ function M.highlight(buf, first, last, _event)
 
         -- tag highlights
         if hl.keyword == "wide" or hl.keyword == "wide_bg" then
-          add_highlight(buf, Config.ns, hl_bg, lnum, math.max(start - 1, 0), finish + 1)
+          add_highlight(buf, Config.ns, hl_bg, lnum, math.max(start - 1, 0), math.min(finish + 1, #line))
         elseif hl.keyword == "wide_fg" then
-          add_highlight(buf, Config.ns, hl_fg, lnum, math.max(start - 1, 0), finish + 1)
+          add_highlight(buf, Config.ns, hl_fg, lnum, math.max(start - 1, 0), math.min(finish + 1, #line))
         elseif hl.keyword == "bg" then
           add_highlight(buf, Config.ns, hl_bg, lnum, start, finish)
         elseif hl.keyword == "fg" then
@@ -323,7 +307,7 @@ end
 ---@param force? boolean
 function M.attach(win, force)
   win = win or vim.api.nvim_get_current_win()
-  if not vim.api.nvim_win_is_valid(win) then
+  if not M.enabled or not vim.api.nvim_win_is_valid(win) then
     return
   end
   if not force and not M.is_valid_win(win) then
@@ -336,25 +320,12 @@ function M.attach(win, force)
   if not M.bufs[buf] then
     vim.api.nvim_buf_attach(buf, false, {
       on_reload = function()
-        if not M.enabled then
-          return
-        end
-        -- detach from this buffer in case we no longer want it
-        if not M.is_valid_buf(buf) then
-          return
-        end
-
         M.invalidate(buf, 0, -1)
       end,
       on_lines = function(_event, _buf, _tick, first, _last, last_new)
-        if not M.enabled then
-          return true
+        if M.state[buf] and not M.is_valid_buf(buf) then
+          M.state[buf] = nil
         end
-        -- detach from this buffer in case we no longer want it
-        if not M.is_valid_buf(buf) then
-          return true
-        end
-
         M.invalidate(buf, first, last_new)
       end,
       on_detach = function()
@@ -363,35 +334,34 @@ function M.attach(win, force)
       end,
     })
 
-    local highlighter = require("vim.treesitter.highlighter")
-    local hl = highlighter.active[buf]
-    if hl then
-      -- also listen to TS changes so we can properly update the buffer based on is_comment
-      hl.tree:register_cbs({
-        on_bytes = function(_, _, row)
-          M.invalidate(buf, row, row + 1)
-        end,
-        on_changedtree = function(changes)
-          for _, ch in ipairs(changes or {}) do
-            M.invalidate(buf, ch[1], ch[3] + 1)
-          end
-        end,
-      })
-    end
     M.bufs[buf] = true
   end
 
-  if not M.wins[win] then
-    M.wins[win] = true
-    M.update()
+  local hl = vim.treesitter.highlighter.active[buf]
+  if hl and not watched_trees[hl.tree] then
+    watched_trees[hl.tree] = true
+    -- also listen to TS changes so we can properly update the buffer based on is_comment
+    hl.tree:register_cbs({
+      on_bytes = function(_, _, row)
+        M.invalidate(buf, row, row + 1)
+      end,
+      on_changedtree = function(changes)
+        for _, ch in ipairs(changes or {}) do
+          local end_row = (#ch == 6) and ch[4] or ch[3]
+          M.invalidate(buf, ch[1], end_row + 1)
+        end
+      end,
+    })
   end
+  M.update()
 end
 
 function M.stop()
   M.enabled = false
   pcall(vim.api.nvim_clear_autocmds, { group = "Todo" })
   pcall(vim.api.nvim_del_augroup_by_name, "Todo")
-  M.wins = {}
+  M.timer:stop()
+  M.state = {}
 
   ---@diagnostic disable-next-line: missing-parameter
   vim.fn.sign_unplace("todo-signs")
@@ -400,7 +370,6 @@ function M.stop()
       pcall(vim.api.nvim_buf_clear_namespace, buf, Config.ns, 0, -1)
     end
   end
-  M.bufs = {}
 end
 
 function M.start()
