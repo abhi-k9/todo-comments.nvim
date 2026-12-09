@@ -4,6 +4,7 @@ local highlight = require("todo-comments.highlight")
 local todo = require("todo-comments")
 local buf = api.nvim_get_current_buf()
 
+-- The runner starts with -u NONE. Load the commands explicitly and wait for deferred setup.
 vim.cmd("runtime plugin/todo.lua")
 todo.setup({ highlight = { pattern = [[.*<(KEYWORDS)>]], throttle = 5 } })
 assert(vim.wait(1000, function()
@@ -14,7 +15,7 @@ local function marks()
   return api.nvim_buf_get_extmarks(buf, config.ns, 0, -1, { details = true })
 end
 
--- Force a Vim syntax comment whose first byte is the keyword.
+-- Make the whole line a keyword so a wide highlight has to clamp both extmark columns.
 vim.cmd("syntax match Comment /^TODO.*/")
 api.nvim_buf_set_lines(buf, 0, -1, false, { "", "local s = 'TODO'", "TODO" })
 vim.cmd("redraw")

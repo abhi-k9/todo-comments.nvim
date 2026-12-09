@@ -3,6 +3,9 @@
 This fork of [folke/todo-comments.nvim](https://github.com/folke/todo-comments.nvim) highlights comments
 such as `TODO:`, `HACK:`, and `BUG:` in Neovim and lets you search for them across a project.
 
+To run the fork from a checkout, find the code behind a command, or run the tests,
+see the [contributor guide](CONTRIBUTING.md).
+
 ![image](https://user-images.githubusercontent.com/292349/118135272-ad21e980-b3b7-11eb-881c-e45a4a3d6192.png)
 
 ## ✨ Features

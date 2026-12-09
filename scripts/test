@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+# Put this checkout on the runtime path. The Lua guard turns a failed assertion into a nonzero exit.
 exec "${NVIM:-nvim}" --headless -n -u NONE -i NONE --cmd 'set runtimepath^=.' \
   -c 'lua local ok, err = xpcall(function() dofile("tests/regression.lua") end, debug.traceback); if not ok then print(err); vim.cmd("cquit 1") end' \
   -c 'qa!'

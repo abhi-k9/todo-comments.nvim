@@ -4,6 +4,9 @@ local Util = require("todo-comments.util")
 
 local M = {}
 
+--- Convert ripgrep's filename:line:column:text records into quickfix-compatible items.
+--- Keep the 1-based location from grep. Reuse the buffer matcher for the displayed
+--- text and canonical tag so lists and Trouble can apply the same keyword styles.
 function M.process(lines)
   local results = {}
   for _, line in pairs(lines) do
@@ -30,6 +33,7 @@ function M.process(lines)
   return results
 end
 
+--- Search the requested directory with Plenary and deliver parsed items on Neovim's main loop.
 function M.search(cb, opts)
   opts = opts or {}
   opts.cwd = opts.cwd or "."
@@ -53,6 +57,7 @@ function M.search(cb, opts)
     return
   end
 
+  -- Build a fresh argument list per search so the regex and path never leak into the next job.
   local args = {}
   vim.list_extend(args, Config.options.search.args)
   vim.list_extend(args, { Config.search_regex(opts.keywords), opts.cwd })
@@ -61,6 +66,7 @@ function M.search(cb, opts)
     command = command,
     args = args,
     on_exit = vim.schedule_wrap(function(j, code)
+      -- ripgrep distinguishes an empty result (1) from a search error (2).
       if code == 2 then
         local error = table.concat(j:stderr_result(), "\n")
         Util.error(command .. " failed with code " .. code .. "\n" .. error)
@@ -74,6 +80,7 @@ function M.search(cb, opts)
   }):start()
 end
 
+-- Older callers can pass a single Ex-style option string. The current commands pass a table.
 local function parse_opts(opts)
   if not opts or type(opts) ~= "string" then
     return opts
@@ -94,6 +101,7 @@ end
 
 function M.setlist(opts, use_loclist)
   opts = parse_opts(opts) or {}
+  -- Location lists belong to the invoking window, which may close or lose focus during the search.
   local owner = vim.api.nvim_get_current_win()
   M.search(function(results)
     if use_loclist then

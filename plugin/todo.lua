@@ -1,6 +1,9 @@
+-- Neovim sources plugin/ at startup. Load each command's backend on invocation
+-- so registering the commands works even when optional pickers are absent.
 local command = vim.api.nvim_create_user_command
 
 local function search_options(args)
+  -- Neovim has already split fargs and unescaped spaces in directory names.
   local opts = {}
   for _, arg in ipairs(args) do
     local key, value = arg:match("^(%w+)=(.*)$")
@@ -23,5 +26,6 @@ command("TodoFzfLua", function(cmd)
   require("todo-comments.fzf").todo(search_options(cmd.fargs))
 end, { nargs = "*" })
 
+-- These integrations have their own Ex argument parsers. Forward the original arguments.
 command("TodoTelescope", "Telescope todo-comments todo <args>", { nargs = "*" })
 command("TodoTrouble", "Trouble todo <args>", { nargs = "*" })
