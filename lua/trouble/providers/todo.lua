@@ -1,3 +1,4 @@
+-- Trouble v2 discovers providers here. Its callback expects processed items with zero-based ranges.
 local Config = require("todo-comments.config")
 local Search = require("todo-comments.search")
 local util = require("trouble.util")
@@ -15,8 +16,6 @@ local function todo(_win, _buf, cb, opts)
         message = item.text,
         sign = Config.options.keywords[item.tag].icon,
         sign_hl = "TodoFg" .. item.tag,
-        -- code = string.lower(item.tag),
-        -- source = "todo",
         severity = 0,
         range = {
           start = { line = row, character = col },

@@ -17,6 +17,8 @@ local function todo(opts)
   opts.search = Config.search_regex(opts.keywords)
   opts.prompt_title = "Find Todo"
   opts.use_regex = true
+  -- Keep Telescope's vimgrep entry so selection and previews use the original file position.
+  -- Override its display function to return the rendered label and its highlight spans.
   local entry_maker = make_entry.gen_from_vimgrep(opts)
   opts.entry_maker = function(line)
     local ret = entry_maker(line)
@@ -34,6 +36,7 @@ local function todo(opts)
         table.insert(hl, { { 0, #icon + 1 }, "TodoFg" .. kw })
         text = vim.trim(text:sub(start))
 
+        -- Telescope measures spans in bytes from the start of the rendered row, including the icon.
         table.insert(hl, {
           { #display, #display + finish - start + 2 },
           "TodoBg" .. kw,

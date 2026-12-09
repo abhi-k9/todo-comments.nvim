@@ -4,7 +4,9 @@ local util = require("todo-comments.util")
 
 local M = {}
 
+--- Scan from the adjacent line to the buffer boundary in the requested direction.
 ---@param up boolean
+---@param opts? {keywords?: string[]} Match spellings as written, including aliases.
 local function jump(up, opts)
   opts = opts or {}
   opts.keywords = opts.keywords or {}
@@ -22,6 +24,7 @@ local function jump(up, opts)
     to = 1
   end
 
+  -- Cursor rows are 1-based. Buffer reads and comment checks take zero-based rows.
   for l = from, to, up and -1 or 1 do
     local line = vim.api.nvim_buf_get_lines(buf, l - 1, l, false)[1] or ""
     local ok, start, _, kw = pcall(highlight.match, line)

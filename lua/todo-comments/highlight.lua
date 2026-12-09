@@ -4,6 +4,7 @@ local Config = require("todo-comments.config")
 
 local M = {}
 M.enabled = false
+-- Buffer callbacks live until detach. The redraw cache only lives while enabled.
 M.bufs = {} ---@type table<number, boolean>
 ---@type table<number, {valid: table<number, boolean>}>
 M.state = {}
@@ -13,6 +14,8 @@ M.timer = assert((vim.uv or vim.loop).new_timer())
 -- A parser can outlive a stop/start cycle. Register its callbacks only once.
 local watched_trees = setmetatable({}, { __mode = "k" })
 
+--- Return 1-based byte offsets (finish exclusive) into the original line.
+--- The first capture supplies the span. An optional second capture names the keyword within it.
 ---@return number? start, number? finish, string? kw
 function M.match(str, patterns)
   local max_line_len = Config.options.highlight.max_line_len
@@ -49,6 +52,8 @@ function M.is_comment(buf, row, col)
     end
     return false
   else
+    -- synstack() reads the current window and accepts 1-based rows and columns.
+    -- A filetype's syntax group can inherit Comment through a highlight link.
     local win = vim.fn.bufwinid(buf)
     return win ~= -1
       and vim.api.nvim_win_call(win, function()
@@ -95,6 +100,7 @@ function M.invalidate(buf, first, last)
   if first == 0 and last == -1 then
     state.valid = {}
   else
+    -- Changing a keyword can also change which surrounding lines count as continuations.
     first = math.max(first - Config.options.highlight.multiline_context, 0)
     last = math.min(last + Config.options.highlight.multiline_context, vim.api.nvim_buf_line_count(buf))
     for i = first, last do
@@ -104,6 +110,7 @@ function M.invalidate(buf, first, last)
   M.update()
 end
 
+--- Coalesce edits, parser events and scrolling into one redraw on Neovim's main loop.
 function M.update()
   if M.enabled and not M.timer:is_active() then
     M.timer:start(Config.options.highlight.throttle, 0, vim.schedule_wrap(M._update))
@@ -113,6 +120,7 @@ end
 function M._update()
   for buf, state in pairs(M.state) do
     if vim.api.nvim_buf_is_valid(buf) then
+      -- Two windows can show overlapping parts of one buffer. Collect each visible dirty row once.
       local todo = {} ---@type table<number, boolean>
       local wins = vim.fn.win_findbuf(buf)
       for _, win in pairs(wins) do
@@ -125,6 +133,7 @@ function M._update()
         end
       end
 
+      -- Paint adjacent rows together so multiline matching can carry across the range.
       local dirty = vim.tbl_keys(todo)
       table.sort(dirty)
       if #dirty > 0 then
@@ -149,7 +158,7 @@ function M._update()
   end
 end
 
--- highlights the range for the given buf
+--- Rebuild extmarks and signs for the inclusive, zero-based row range [first, last].
 function M.highlight(buf, first, last, _event)
   if not vim.api.nvim_buf_is_valid(buf) then
     return
@@ -157,7 +166,7 @@ function M.highlight(buf, first, last, _event)
 
   vim.api.nvim_buf_clear_namespace(buf, Config.ns, first, last + 1)
 
-  -- clear signs
+  -- Signs live outside the extmark namespace and use 1-based line numbers.
   for _, sign in pairs(vim.fn.sign_getplaced(buf, { group = "todo-signs" })[1].signs) do
     if sign.lnum - 1 >= first and sign.lnum - 1 <= last then
       vim.fn.sign_unplace("todo-signs", { buffer = buf, id = sign.id })
@@ -175,6 +184,7 @@ function M.highlight(buf, first, last, _event)
 
     if ok and start then
       ---@cast kw string
+      -- Quickfix and location lists display search output without the source buffer's syntax.
       if
         Config.options.highlight.comments_only
         and not M.is_quickfix(buf)
@@ -188,6 +198,7 @@ function M.highlight(buf, first, last, _event)
 
     local is_multiline = false
 
+    -- A continuation inherits the previous keyword's text style at the same byte column.
     if not kw and last_match and Config.options.highlight.multiline then
       if
         M.is_comment(buf, lnum, last_match.start - 1)
@@ -209,6 +220,7 @@ function M.highlight(buf, first, last, _event)
     local opts = Config.options.keywords[kw]
 
     if opts then
+      -- Extmark columns are zero-based byte offsets with an exclusive end.
       start = start - 1
       finish = finish - 1
 
@@ -218,14 +230,13 @@ function M.highlight(buf, first, last, _event)
       local hl = Config.options.highlight
 
       if not is_multiline then
-        -- before highlights
         if hl.before == "fg" then
           add_highlight(buf, Config.ns, hl_fg, lnum, 0, start)
         elseif hl.before == "bg" then
           add_highlight(buf, Config.ns, hl_bg, lnum, 0, start)
         end
 
-        -- tag highlights
+        -- Wide styles extend one byte on each side, clipped to the extmark's legal line bounds.
         if hl.keyword == "wide" or hl.keyword == "wide_bg" then
           add_highlight(buf, Config.ns, hl_bg, lnum, math.max(start - 1, 0), math.min(finish + 1, #line))
         elseif hl.keyword == "wide_fg" then
@@ -237,7 +248,6 @@ function M.highlight(buf, first, last, _event)
         end
       end
 
-      -- after highlights
       if hl.after == "fg" then
         add_highlight(buf, Config.ns, hl_fg, lnum, finish, #line)
       elseif hl.after == "bg" then
@@ -245,7 +255,7 @@ function M.highlight(buf, first, last, _event)
       end
 
       if not is_multiline then
-        -- signs
+        -- Only the first line of a multiline comment gets a sign.
         local show_sign = Config.options.signs
         if opts.signs ~= nil then
           show_sign = opts.signs
@@ -273,11 +283,10 @@ function M.is_valid_win(win)
   if not vim.api.nvim_win_is_valid(win) then
     return false
   end
-  -- avoid E5108 after pressing q:
+  -- The command-line window (q:) restricts window operations during a redraw.
   if vim.fn.getcmdwintype() ~= "" then
     return false
   end
-  -- dont do anything for floating windows
   if M.is_float(win) then
     return false
   end
@@ -290,7 +299,7 @@ function M.is_quickfix(buf)
 end
 
 function M.is_valid_buf(buf)
-  -- Skip special buffers
+  -- Quickfix and location lists both use the quickfix buffer type.
   local buftype = vim.bo[buf].buftype
   if buftype ~= "" and buftype ~= "quickfix" then
     return false
@@ -302,7 +311,8 @@ function M.is_valid_buf(buf)
   return true
 end
 
--- will attach to the buf in the window and highlight the active buf if needed
+--- Watch the window's buffer for edits and schedule a redraw. Picker previews and
+--- list windows can force attachment to bypass normal window and buffer filters.
 ---@param win? number
 ---@param force? boolean
 function M.attach(win, force)
@@ -340,13 +350,14 @@ function M.attach(win, force)
   local hl = vim.treesitter.highlighter.active[buf]
   if hl and not watched_trees[hl.tree] then
     watched_trees[hl.tree] = true
-    -- also listen to TS changes so we can properly update the buffer based on is_comment
+    -- Re-parsing can reclassify text as a comment beyond the lines that were edited.
     hl.tree:register_cbs({
       on_bytes = function(_, _, row)
         M.invalidate(buf, row, row + 1)
       end,
       on_changedtree = function(changes)
         for _, ch in ipairs(changes or {}) do
+          -- Six-field ranges include a byte offset between the start and end positions.
           local end_row = (#ch == 6) and ch[4] or ch[3]
           M.invalidate(buf, ch[1], end_row + 1)
         end
@@ -361,6 +372,7 @@ function M.stop()
   pcall(vim.api.nvim_clear_autocmds, { group = "Todo" })
   pcall(vim.api.nvim_del_augroup_by_name, "Todo")
   M.timer:stop()
+  -- Existing callbacks now see no state. The next attach creates a fresh redraw cache.
   M.state = {}
 
   ---@diagnostic disable-next-line: missing-parameter
@@ -377,7 +389,6 @@ function M.start()
     M.stop()
   end
   M.enabled = true
-  -- setup autocmds
   local group = vim.api.nvim_create_augroup("Todo", { clear = true })
   vim.api.nvim_create_autocmd({ "BufWinEnter", "WinNew" }, {
     group = group,
@@ -398,7 +409,7 @@ function M.start()
     end,
   })
 
-  -- attach to all bufs in visible windows
+  -- Windows already open at setup time will have missed BufWinEnter.
   for _, win in pairs(vim.api.nvim_list_wins()) do
     M.attach(win)
   end

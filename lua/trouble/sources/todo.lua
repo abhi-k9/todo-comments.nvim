@@ -1,4 +1,5 @@
 ---@diagnostic disable: inject-field
+-- Trouble v3 discovers sources here. The mode below groups results by canonical tag and filename.
 local Config = require("todo-comments.config")
 local Item = require("trouble.item")
 local Search = require("todo-comments.search")
@@ -22,7 +23,6 @@ M.config = {
       source = "todo",
       groups = {
         { "tag", format = "{todo_icon} {tag}" },
-        -- { "directory" },
         { "filename", format = "{file_icon} {filename} {count}" },
       },
       sort = { { buf = 0 }, "filename", "pos", "message" },
@@ -35,6 +35,7 @@ function M.get(cb)
   Search.search(function(results)
     local items = {} ---@type trouble.Item[]
     for _, item in pairs(results) do
+      -- Trouble v3 uses Neovim cursor positions with 1-based rows and zero-based byte columns.
       local row = item.lnum
       local col = item.col - 1
       items[#items + 1] = Item.new({

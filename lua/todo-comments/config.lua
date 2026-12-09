@@ -3,6 +3,7 @@ local Util = require("todo-comments.util")
 --- @class TodoConfig
 local M = {}
 
+-- Map each recognized spelling to the keyword that owns its icon, colors and sign.
 M.keywords = {}
 --- @type TodoOptions
 M.options = {}
@@ -87,6 +88,7 @@ function M.setup(options)
     error("todo-comments needs Neovim >= 0.8.0. Install a supported Neovim version")
   end
   M._options = options
+  -- During startup, queue initialization so the rest of the user's config can run first.
   if vim.api.nvim_get_vvar("vim_did_enter") == 0 then
     vim.defer_fn(function()
       M._setup()
@@ -97,6 +99,7 @@ function M.setup(options)
 end
 
 function M._setup()
+  -- Later setup calls can override individual settings from an earlier call.
   M.options = vim.tbl_deep_extend("force", {}, defaults, M.options or {}, M._options or {})
 
   -- Replace the keyword table when merging is disabled.
@@ -114,12 +117,14 @@ function M._setup()
 
   local function tags(keywords)
     local kws = keywords or vim.tbl_keys(M.keywords)
+    -- Prefer the longer spelling when alternatives share a prefix (e.g. FIX and FIXME).
     table.sort(kws, function(a, b)
       return #b < #a
     end)
     return table.concat(kws, "|")
   end
 
+  -- Filters select literal configured spellings, so requesting FIX does not add its aliases.
   function M.search_regex(keywords)
     if type(keywords) == "string" then
       keywords = vim.split(keywords, ",", { plain = true })
@@ -135,6 +140,7 @@ function M._setup()
     return (M.options.search.pattern:gsub("KEYWORDS", tags(keywords)))
   end
 
+  -- Buffer scans use Vim patterns. Only the keyword alternation is shared with ripgrep.
   M.hl_regex = {}
   local patterns = M.options.highlight.pattern
   patterns = type(patterns) == "table" and patterns or { patterns }
@@ -160,6 +166,7 @@ function M.signs()
   end
 end
 
+--- Build highlight groups from the current color scheme, including on ColorScheme changes.
 function M.colors()
   local normal = Util.get_hl("Normal")
   local normal_fg = normal.foreground
@@ -205,6 +212,7 @@ function M.colors()
     if not hex then
       error("Todo: no color for " .. kw)
     end
+    -- Background-style labels need readable text on top of the keyword color.
     local fg = Util.maximize_contrast(hex, normal_fg, normal_bg)
 
     vim.cmd("hi def TodoBg" .. kw .. " guibg=" .. hex .. " guifg=" .. fg .. " gui=" .. bg_gui)

@@ -1,6 +1,7 @@
 --- @class Util
 local M = {}
 
+--- Return a highlight group's colors as hex strings for use in :highlight commands.
 function M.get_hl(name)
   local ok, hl = pcall(vim.api.nvim_get_hl_by_name, name, true)
   if not ok then
@@ -14,6 +15,7 @@ function M.get_hl(name)
   return hl
 end
 
+-- Relative luminance uses linear light. Decode each 8-bit sRGB channel before weighting it.
 local function rgb_to_linear(c)
   c = c / 255
   return c <= 0.04045 and c / 12.92 or ((c + 0.055) / 1.055) ^ 2.4
@@ -43,6 +45,7 @@ function M.contrast_ratio(c1, c2)
   return (lum1 + 0.05) / (lum2 + 0.05)
 end
 
+--- Choose the foreground with the higher WCAG contrast ratio against the base color.
 function M.maximize_contrast(base, fg1, fg2)
   base = M.hex2linear_srgb(base)
   return M.contrast_ratio(base, M.hex2linear_srgb(fg1)) > M.contrast_ratio(base, M.hex2linear_srgb(fg2)) and fg1 or fg2

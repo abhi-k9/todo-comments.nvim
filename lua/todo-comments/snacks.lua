@@ -9,6 +9,8 @@ local M = {}
 ---@class snacks.picker.todo.Config: snacks.picker.grep.Config
 ---@field keywords? string[]
 
+-- Snacks runs its grep finder and supplies the file entry. Add the keyword badge
+-- when the line also matches the configured highlight pattern.
 ---@type snacks.picker.todo.Config|{}
 M.source = {
   finder = "grep",
@@ -35,6 +37,7 @@ M.source = {
   end,
   preview = function(ctx)
     Snacks.picker.preview.file(ctx)
+    -- The floating preview needs an explicit attachment after its file buffer is ready.
     Highlight.attach(ctx.preview.win.win, true)
   end,
 }
