@@ -32,7 +32,7 @@ FEATURES                           *todo-comments.nvim-todo-comments-features*
 
 REQUIREMENTS                   *todo-comments.nvim-todo-comments-requirements*
 
-- Neovim 0.8.0 or newer
+- Neovim 0.12.0 or newer (tested on 0.12 and 0.13)
 - a patched font <https://www.nerdfonts.com/> for the icons, or change them to simple ASCII characters
 - optional:
     - ripgrep <https://github.com/BurntSushi/ripgrep> and plenary.nvim <https://github.com/nvim-lua/plenary.nvim> are used for searching.

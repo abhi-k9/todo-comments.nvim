@@ -1,5 +1,9 @@
 -- Neovim sources plugin/ at startup. Load each command's backend on invocation
 -- so registering the commands works even when optional pickers are absent.
+if vim.fn.has("nvim-0.12") == 0 then
+  return
+end
+
 local command = vim.api.nvim_create_user_command
 
 local function search_options(args)

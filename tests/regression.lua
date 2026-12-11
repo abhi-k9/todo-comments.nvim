@@ -11,6 +11,14 @@ assert(vim.wait(1000, function()
   return config.loaded
 end))
 
+-- Resolve linked theme colors and skip missing groups without creating them.
+local util = require("todo-comments.util")
+api.nvim_set_hl(0, "TodoTestColor", { fg = 0x123456 })
+api.nvim_set_hl(0, "TodoTestLink", { link = "TodoTestColor" })
+assert(util.get_hl("TodoTestLink").foreground == "#123456")
+assert(util.get_hl("TodoTestMissing") == nil)
+assert(vim.fn.hlexists("TodoTestMissing") == 0)
+
 local function marks()
   return api.nvim_buf_get_extmarks(buf, config.ns, 0, -1, { details = true })
 end

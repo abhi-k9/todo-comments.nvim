@@ -3,13 +3,15 @@ local M = {}
 
 --- Return a highlight group's colors as hex strings for use in :highlight commands.
 function M.get_hl(name)
-  local ok, hl = pcall(vim.api.nvim_get_hl_by_name, name, true)
-  if not ok then
+  -- Follow links to the active theme color and leave missing fallback groups undefined.
+  if vim.fn.hlexists(name) == 0 then
     return
   end
-  for _, key in pairs({ "foreground", "background", "special" }) do
+  local hl = vim.api.nvim_get_hl(0, { name = name, link = false, create = false })
+  for key, field in pairs({ fg = "foreground", bg = "background", sp = "special" }) do
     if hl[key] then
-      hl[key] = string.format("#%06x", hl[key])
+      hl[field] = string.format("#%06x", hl[key])
+      hl[key] = nil
     end
   end
   return hl

@@ -9,7 +9,7 @@ M.bufs = {} ---@type table<number, boolean>
 ---@type table<number, {valid: table<number, boolean>}>
 M.state = {}
 ---@type uv.uv_timer_t?
-M.timer = assert((vim.uv or vim.loop).new_timer())
+M.timer = assert(vim.uv.new_timer())
 
 -- A parser can outlive a stop/start cycle. Register its callbacks only once.
 local watched_trees = setmetatable({}, { __mode = "k" })
@@ -356,10 +356,9 @@ function M.attach(win, force)
         M.invalidate(buf, row, row + 1)
       end,
       on_changedtree = function(changes)
-        for _, ch in ipairs(changes or {}) do
-          -- Six-field ranges include a byte offset between the start and end positions.
-          local end_row = (#ch == 6) and ch[4] or ch[3]
-          M.invalidate(buf, ch[1], end_row + 1)
+        -- Range6 stores start_row and end_row on either side of the start column and byte offset.
+        for _, ch in ipairs(changes) do
+          M.invalidate(buf, ch[1], ch[4] + 1)
         end
       end,
     })

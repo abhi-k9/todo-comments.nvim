@@ -1,3 +1,8 @@
+-- Check before importing modules that allocate resources with newer Neovim APIs.
+if vim.fn.has("nvim-0.12") == 0 then
+  error("todo-comments.nvim requires Neovim 0.12.0 or newer")
+end
+
 local Util = require("todo-comments.util")
 
 --- @class TodoConfig
@@ -84,9 +89,6 @@ local defaults = {
 M._options = nil
 
 function M.setup(options)
-  if vim.fn.has("nvim-0.8.0") == 0 then
-    error("todo-comments needs Neovim >= 0.8.0. Install a supported Neovim version")
-  end
   M._options = options
   -- During startup, queue initialization so the rest of the user's config can run first.
   if vim.api.nvim_get_vvar("vim_did_enter") == 0 then
