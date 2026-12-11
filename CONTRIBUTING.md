@@ -17,7 +17,8 @@ Restart with the same command after editing a module so Neovim loads your change
 
 ## Run the regression suite
 
-From the checkout, use a Neovim build with the bundled Lua Tree-sitter parser. Neovim 0.11.5 works.
+Use a Neovim build with the bundled Lua Tree-sitter parser. The minimum is 0.12.0.
+Run the suite on both 0.12 and 0.13 when changing Neovim API calls.
 
 ```sh
 ./scripts/test
