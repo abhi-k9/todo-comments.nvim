@@ -6,9 +6,10 @@ local buf = api.nvim_get_current_buf()
 
 -- The runner starts with -u NONE. Load the commands explicitly and wait for deferred setup.
 vim.cmd("runtime plugin/todo.lua")
-todo.setup({ highlight = { pattern = [[.*<(KEYWORDS)>]], throttle = 5 } })
+todo.setup({ highlight = { pattern = [[.*<(KEYWORDS)>]] } })
+todo.setup({ highlight = { throttle = 5 } })
 assert(vim.wait(1000, function()
-  return config.loaded
+  return config.loaded and config.options.highlight.throttle == 5
 end))
 
 -- Resolve linked theme colors and skip missing groups without creating them.
@@ -80,8 +81,26 @@ assert(picker_opts.search == [[\b(FIXME|TODO):]])
 require("todo-comments.fzf").todo({ keywords = { "WARN" } })
 assert(picker_opts.search == [[\b(WARN):]])
 
--- The search callback may arrive after the user has switched windows.
 local search = require("todo-comments.search")
+-- Exercise the native asynchronous job without a plugin manager or picker.
+if vim.fn.executable("rg") == 1 then
+  local dir = vim.fn.tempname() .. " with spaces"
+  local file = dir .. "/example.lua"
+  assert(vim.fn.mkdir(dir) == 1)
+  assert(vim.fn.writefile({ "-- FIXME: first", "-- TODO: second" }, file) == 0)
+  local results
+  search.search(function(items)
+    results = items
+  end, { cwd = dir, keywords = "FIXME" })
+  local done = vim.wait(2000, function()
+    return results ~= nil
+  end)
+  vim.fn.delete(file)
+  vim.fn.delete(dir, "d")
+  assert(done and #results == 1 and results[1].tag == "FIX" and results[1].message == "first")
+end
+
+-- The search callback may arrive after the user has switched windows.
 local deliver
 search.search = function(cb)
   deliver = cb
@@ -91,4 +110,15 @@ search.setloclist({ open = false })
 vim.cmd("vnew")
 deliver({ { bufnr = buf, lnum = 3, col = 1, text = "TODO" } })
 assert(#vim.fn.getloclist(owner) == 1 and #vim.fn.getloclist(0) == 0)
+
+-- A reset must retire pending redraws and leave similarly named plugins loaded.
+local other = {}
+package.loaded["todo-other"] = other
+todo.reset()
+local fresh = require("todo-comments.config")
+assert(vim.wait(1000, function()
+  return fresh.loaded
+end))
+assert(fresh ~= config and not highlight.enabled and package.loaded["todo-other"] == other)
+package.loaded["todo-other"] = nil
 assert(vim.v.errmsg == "", vim.v.errmsg)

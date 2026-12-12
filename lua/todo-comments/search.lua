@@ -33,12 +33,9 @@ function M.process(lines)
   return results
 end
 
---- Search the requested directory with Plenary and deliver parsed items on Neovim's main loop.
+--- Run the search asynchronously and deliver parsed items on Neovim's main loop.
 function M.search(cb, opts)
   opts = opts or {}
-  opts.cwd = opts.cwd or "."
-  opts.cwd = vim.fn.fnamemodify(opts.cwd, ":p")
-  opts.disable_not_found_warnings = opts.disable_not_found_warnings or false
   if not Config.loaded then
     Util.error("todo-comments isn't loaded. Did you run setup()?")
     return
@@ -51,38 +48,31 @@ function M.search(cb, opts)
     return
   end
 
-  local ok, Job = pcall(require, "plenary.job")
-  if not ok then
-    Util.error("search requires https://github.com/nvim-lua/plenary.nvim")
-    return
+  -- Pass the directory as an absolute argument so results still resolve after a :cd.
+  local cwd = vim.fn.fnamemodify(opts.cwd or ".", ":p")
+  local args = { command }
+  vim.list_extend(args, Config.options.search.args)
+  vim.list_extend(args, { Config.search_regex(opts.keywords), cwd })
+
+  local function on_exit(result)
+    -- ripgrep can return partial matches alongside an error.
+    if result.code > 1 then
+      Util.error(command .. " failed with code " .. result.code .. "\n" .. vim.trim(result.stderr or ""))
+    elseif result.code == 1 and opts.disable_not_found_warnings ~= true then
+      Util.warn("no todos found")
+    end
+    cb(M.process(vim.split(result.stdout or "", "\n", { plain = true, trimempty = true })))
   end
 
-  -- Build a fresh argument list per search so the regex and path never leak into the next job.
-  local args = {}
-  vim.list_extend(args, Config.options.search.args)
-  vim.list_extend(args, { Config.search_regex(opts.keywords), opts.cwd })
-
-  Job:new({
-    command = command,
-    args = args,
-    on_exit = vim.schedule_wrap(function(j, code)
-      -- ripgrep distinguishes an empty result (1) from a search error (2).
-      if code == 2 then
-        local error = table.concat(j:stderr_result(), "\n")
-        Util.error(command .. " failed with code " .. code .. "\n" .. error)
-      end
-      if code == 1 and opts.disable_not_found_warnings ~= true then
-        Util.warn("no todos found")
-      end
-      local lines = j:result()
-      cb(M.process(lines))
-    end),
-  }):start()
+  local ok, err = pcall(vim.system, args, { text = true }, vim.schedule_wrap(on_exit))
+  if not ok then
+    Util.error(tostring(err))
+  end
 end
 
 -- Older callers can pass a single Ex-style option string. The current commands pass a table.
 local function parse_opts(opts)
-  if not opts or type(opts) ~= "string" then
+  if type(opts) ~= "string" then
     return opts
   end
   return {

@@ -6,9 +6,14 @@ local M = {}
 
 M.setup = config.setup
 
---- Reload the Lua modules and run setup with defaults (requires Plenary).
+--- Stop the old highlighter and reload only this plugin's modules with defaults.
 function M.reset()
-  require("plenary.reload").reload_module("todo")
+  M.disable()
+  for name in pairs(package.loaded) do
+    if type(name) == "string" and (name == "todo-comments" or vim.startswith(name, "todo-comments.")) then
+      package.loaded[name] = nil
+    end
+  end
   require("todo-comments").setup()
 end
 

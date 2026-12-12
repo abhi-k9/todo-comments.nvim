@@ -86,27 +86,38 @@ local defaults = {
   },
 }
 
-M._options = nil
-
-function M.setup(options)
-  M._options = options
-  -- During startup, queue initialization so the rest of the user's config can run first.
-  if vim.api.nvim_get_vvar("vim_did_enter") == 0 then
-    vim.defer_fn(function()
-      M._setup()
-    end, 0)
-  else
-    M._setup()
-  end
+local function tags(keywords)
+  local kws = keywords or vim.tbl_keys(M.keywords)
+  -- Prefer the longer spelling when alternatives share a prefix (e.g. FIX and FIXME).
+  table.sort(kws, function(a, b)
+    return #a > #b
+  end)
+  return table.concat(kws, "|")
 end
 
-function M._setup()
+-- Filters select literal configured spellings, so requesting FIX does not add its aliases.
+function M.search_regex(keywords)
+  if type(keywords) == "string" then
+    keywords = vim.split(keywords, ",", { plain = true })
+  end
+  if keywords then
+    keywords = vim.tbl_filter(function(kw)
+      return M.keywords[kw] ~= nil
+    end, keywords)
+    if #keywords == 0 then
+      return [[\b\B]] -- No position can meet both boundary conditions.
+    end
+  end
+  return (M.options.search.pattern:gsub("KEYWORDS", tags(keywords)))
+end
+
+local function setup(options)
   -- Later setup calls can override individual settings from an earlier call.
-  M.options = vim.tbl_deep_extend("force", {}, defaults, M.options or {}, M._options or {})
+  M.options = vim.tbl_deep_extend("force", {}, defaults, M.options, options)
 
   -- Replace the keyword table when merging is disabled.
-  if M._options and M._options.keywords and M._options.merge_keywords == false then
-    M.options.keywords = M._options.keywords
+  if options.keywords and options.merge_keywords == false then
+    M.options.keywords = options.keywords
   end
 
   M.keywords = {}
@@ -117,38 +128,13 @@ function M._setup()
     end
   end
 
-  local function tags(keywords)
-    local kws = keywords or vim.tbl_keys(M.keywords)
-    -- Prefer the longer spelling when alternatives share a prefix (e.g. FIX and FIXME).
-    table.sort(kws, function(a, b)
-      return #b < #a
-    end)
-    return table.concat(kws, "|")
-  end
-
-  -- Filters select literal configured spellings, so requesting FIX does not add its aliases.
-  function M.search_regex(keywords)
-    if type(keywords) == "string" then
-      keywords = vim.split(keywords, ",", { plain = true })
-    end
-    if keywords then
-      keywords = vim.tbl_filter(function(kw)
-        return M.keywords[kw] ~= nil
-      end, keywords)
-      if #keywords == 0 then
-        return [[\b\B]] -- No position can meet both boundary conditions.
-      end
-    end
-    return (M.options.search.pattern:gsub("KEYWORDS", tags(keywords)))
-  end
-
   -- Buffer scans use Vim patterns. Only the keyword alternation is shared with ripgrep.
   M.hl_regex = {}
+  local keywords = tags()
   local patterns = M.options.highlight.pattern
   patterns = type(patterns) == "table" and patterns or { patterns }
   for _, p in pairs(patterns) do
-    p = p:gsub("KEYWORDS", tags())
-    table.insert(M.hl_regex, p)
+    M.hl_regex[#M.hl_regex + 1] = p:gsub("KEYWORDS", keywords)
   end
   M.colors()
   M.signs()
@@ -157,6 +143,21 @@ function M._setup()
     Snacks.picker.sources.todo_comments = require("todo-comments.snacks").source
   end
   M.loaded = true
+end
+
+function M.setup(options)
+  options = options or {}
+  -- Keep each startup call's overrides together, even when setup runs twice before VimEnter.
+  if vim.v.vim_did_enter == 0 then
+    vim.schedule(function()
+      -- A reset can unload this module before the scheduled callback runs.
+      if package.loaded["todo-comments.config"] == M then
+        setup(options)
+      end
+    end)
+  else
+    setup(options)
+  end
 end
 
 function M.signs()
@@ -187,7 +188,7 @@ function M.colors()
   local bg_gui = M.options.gui_style.bg
 
   local sign_hl = Util.get_hl("SignColumn")
-  local sign_bg = (sign_hl and sign_hl.background) and sign_hl.background or "NONE"
+  local sign_bg = sign_hl and sign_hl.background or "NONE"
 
   for kw, opts in pairs(M.options.keywords) do
     local kw_color = opts.color or "default"

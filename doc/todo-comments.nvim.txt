@@ -35,7 +35,7 @@ REQUIREMENTS                   *todo-comments.nvim-todo-comments-requirements*
 - Neovim 0.12.0 or newer (tested on 0.12 and 0.13)
 - a patched font <https://www.nerdfonts.com/> for the icons, or change them to simple ASCII characters
 - optional:
-    - ripgrep <https://github.com/BurntSushi/ripgrep> and plenary.nvim <https://github.com/nvim-lua/plenary.nvim> are used for searching.
+    - ripgrep <https://github.com/BurntSushi/ripgrep> for project searches
     - Trouble <https://github.com/folke/trouble.nvim>
     - Telescope <https://github.com/nvim-telescope/telescope.nvim>
     - FzfLua <https://github.com/ibhagwan/fzf-lua>
@@ -51,7 +51,6 @@ LAZY.NVIM ~
 >lua
     {
       "abhi-k9/todo-comments.nvim",
-      dependencies = { "nvim-lua/plenary.nvim" },
       opts = {},
     }
 <
