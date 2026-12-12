@@ -27,9 +27,9 @@ Run the suite on both 0.12 and 0.13 when changing Neovim API calls.
 The runner exits silently on success and prints the failed assertion on error.
 To select a particular binary, run `NVIM=/path/to/nvim ./scripts/test`.
 The suite exercises real buffers, windows, extmarks and syntax highlighting.
-It stubs the fzf-lua picker and the asynchronous list search, so it runs without extra plugins or ripgrep.
+It stubs the fzf-lua picker and runs an additional project search when `rg` is on your path.
 For changes to an integration, also try the affected command with that plugin installed.
-For an end-to-end `:TodoQuickFix` or `:TodoLocList` search, put `rg` on your path and load Plenary in Neovim.
+For an end-to-end search, put `rg` on your path and run `:TodoQuickFix` or `:TodoLocList` in the clean session above.
 
 ## Find the code for a change
 

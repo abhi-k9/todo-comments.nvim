@@ -1,15 +1,11 @@
 local Config = require("todo-comments.config")
 
----@module 'uv'
-
 local M = {}
 M.enabled = false
 -- Buffer callbacks live until detach. The redraw cache only lives while enabled.
 M.bufs = {} ---@type table<number, boolean>
 ---@type table<number, {valid: table<number, boolean>}>
 M.state = {}
----@type uv.uv_timer_t?
-M.timer = assert(vim.uv.new_timer())
 
 -- A parser can outlive a stop/start cycle. Register its callbacks only once.
 local watched_trees = setmetatable({}, { __mode = "k" })
@@ -136,21 +132,18 @@ function M._update()
       -- Paint adjacent rows together so multiline matching can carry across the range.
       local dirty = vim.tbl_keys(todo)
       table.sort(dirty)
-      if #dirty > 0 then
-        local i = 1
-        while i <= #dirty do
-          local first = dirty[i]
-          local last = dirty[i]
-          while dirty[i + 1] == dirty[i] + 1 do
-            i = i + 1
-            last = dirty[i]
-          end
-          M.highlight(buf, first, last)
-          for j = first, last do
-            state.valid[j] = true
-          end
+      local i = 1
+      while i <= #dirty do
+        local first = dirty[i]
+        while dirty[i + 1] == dirty[i] + 1 do
           i = i + 1
         end
+        local last = dirty[i]
+        M.highlight(buf, first, last)
+        for j = first, last do
+          state.valid[j] = true
+        end
+        i = i + 1
       end
     else
       M.state[buf] = nil
@@ -159,7 +152,7 @@ function M._update()
 end
 
 --- Rebuild extmarks and signs for the inclusive, zero-based row range [first, last].
-function M.highlight(buf, first, last, _event)
+function M.highlight(buf, first, last)
   if not vim.api.nvim_buf_is_valid(buf) then
     return
   end
@@ -275,8 +268,7 @@ function M.highlight(buf, first, last, _event)
 end
 
 function M.is_float(win)
-  local opts = vim.api.nvim_win_get_config(win)
-  return opts and opts.relative and opts.relative ~= ""
+  return vim.api.nvim_win_get_config(win).relative ~= ""
 end
 
 function M.is_valid_win(win)
@@ -304,11 +296,7 @@ function M.is_valid_buf(buf)
   if buftype ~= "" and buftype ~= "quickfix" then
     return false
   end
-  local filetype = vim.bo[buf].filetype
-  if vim.tbl_contains(Config.options.highlight.exclude, filetype) then
-    return false
-  end
-  return true
+  return not vim.tbl_contains(Config.options.highlight.exclude, vim.bo[buf].filetype)
 end
 
 --- Watch the window's buffer for edits and schedule a redraw. Picker previews and
@@ -368,9 +356,11 @@ end
 
 function M.stop()
   M.enabled = false
-  pcall(vim.api.nvim_clear_autocmds, { group = "Todo" })
   pcall(vim.api.nvim_del_augroup_by_name, "Todo")
-  M.timer:stop()
+  if M.timer then
+    M.timer:close()
+    M.timer = nil
+  end
   -- Existing callbacks now see no state. The next attach creates a fresh redraw cache.
   M.state = {}
 
@@ -387,24 +377,23 @@ function M.start()
   if M.enabled then
     M.stop()
   end
+  M.timer = assert(vim.uv.new_timer())
   M.enabled = true
   local group = vim.api.nvim_create_augroup("Todo", { clear = true })
   vim.api.nvim_create_autocmd({ "BufWinEnter", "WinNew" }, {
     group = group,
-    callback = function(ev)
+    callback = function()
       M.attach()
     end,
   })
   vim.api.nvim_create_autocmd("WinScrolled", {
     group = group,
-    callback = function(ev)
-      M.update()
-    end,
+    callback = M.update,
   })
   vim.api.nvim_create_autocmd("ColorScheme", {
     group = group,
-    callback = function(ev)
-      vim.defer_fn(require("todo-comments.config").colors, 10)
+    callback = function()
+      vim.defer_fn(Config.colors, 10)
     end,
   })
 

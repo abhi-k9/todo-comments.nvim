@@ -44,7 +44,7 @@ M.source = {
 
 ---@param opts snacks.picker.todo.Config
 function M.pick(opts)
-  return Snacks.picker.pick("todo", opts)
+  return Snacks.picker.pick("todo_comments", opts)
 end
 
 return M
