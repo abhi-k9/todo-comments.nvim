@@ -101,6 +101,10 @@ todo.jump_next({ keywords = { "FIXME" } })
 assert(vim.deep_equal(api.nvim_win_get_cursor(0), { 2, expected - 1 }))
 highlight.highlight(buf, 0, 1)
 assert(marks()[1][3] == expected - 2 and signs()[1].name == "todo-sign-FIX")
+local prefixed_item = search.process({ "a:1:4:-- #FIXME: target @TODO: later" })[1]
+assert(
+  prefixed_item.tag == "FIX" and prefixed_item.end_col == 10 and prefixed_item.text == "#FIXME: target @TODO: later"
+)
 
 -- Escapes, non-capturing groups and character classes can contain opening
 -- parentheses before the first capture. Explicit match boundaries may follow it.

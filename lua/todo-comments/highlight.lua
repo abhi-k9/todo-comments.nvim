@@ -12,16 +12,8 @@ M.state = {}
 -- A parser can outlive a stop/start cycle. Register its callbacks only once.
 local watched_trees = setmetatable({}, { __mode = "k" })
 
--- matchlist() returns the text of a capture, without its position. A plain
--- lookup is enough unless that exact span occurs more than once on the line.
-local function capture_start(text, regex, span)
-  local first = text:find(span, 1, true)
-  if not text:find(span, first + 1, true) then
-    return first
-  end
-
-  -- Ask Vim which occurrence it chose. Move the match start to the first
-  -- capture without changing group numbering, greediness or backreferences.
+-- Place a zero-width assertion at the first capture without renumbering groups.
+local function mark_capture(regex, marker)
   -- In very-magic mode \( is literal, %( opens a non-capturing group and
   -- parentheses inside a character class do not open groups.
   regex = regex:gsub("\\z[se]", "")
@@ -35,25 +27,36 @@ local function capture_start(text, regex, span)
     elseif ch == "]" then
       in_class = false
     elseif not in_class and ch == "(" then
-      local marked = regex:sub(1, i - 1) .. [[\zs]] .. regex:sub(i)
+      return regex:sub(1, i - 1) .. marker .. regex:sub(i)
+    end
+    i = i + 1
+  end
+end
+
+-- matchlist() returns the text of a capture, without its position. Only ask
+-- Vim to locate the span again when it occurs more than once on the line.
+local function capture_start(text, regex, span)
+  local first = text:find(span, 1, true)
+  if text:find(span, first + 1, true) then
+    local marked = mark_capture(regex, [[\zs]])
+    if marked then
       local ok, col = pcall(vim.fn.match, text, marked)
       if ok and col >= 0 and text:sub(col + 1, col + #span) == span then
         return col + 1
       end
-      break
     end
-    i = i + 1
   end
   return first
 end
 
 --- Return 1-based byte offsets (finish exclusive) into the original line.
 --- The first capture supplies the span. The first recognized capture names the keyword.
+---@param col? integer Require the capture to start at this ripgrep byte column.
 ---@return number? start, number? finish, string? kw
-function M.match(str, patterns)
+function M.match(str, patterns, col)
   local max_line_len = Config.options.highlight.max_line_len
 
-  if max_line_len and #str > max_line_len then
+  if not col and max_line_len and #str > max_line_len then
     return
   end
 
@@ -70,20 +73,23 @@ function M.match(str, patterns)
   for _, pattern in ipairs(patterns) do
     if type(pattern) == "string" then
       local regex = flags .. pattern
-      local captures = vim.fn.matchlist(str, regex)
-      local span = captures[2]
+      if col then
+        regex = mark_capture(regex, "%" .. col .. "c")
+      end
+      local captures = regex and vim.fn.matchlist(str, regex)
+      local span = captures and captures[2]
       if span and span ~= "" then
         for i = 2, #captures do
           local kw = Config.spelling(captures[i])
           if Config.keywords[kw] then
-            local start = capture_start(str, regex, span)
+            local start = col or capture_start(str, regex, span)
             return start, start + #span, kw
           end
         end
       end
     else
       local start, finish = pattern:match_str(str)
-      if start and start < finish then
+      if start and start < finish and (not col or start + 1 == col) then
         local kw = Config.spelling(str:sub(start + 1, finish))
         if Config.keywords[kw] then
           return start + 1, finish + 1, kw
@@ -106,8 +112,14 @@ function M.search_match(text, col)
         return col, col + length, tag
       end
     end
+    -- A prefix such as # can be part of the outer capture. Constrain it to
+    -- the grep column so a greedy pattern cannot select a later marker.
+    local start, finish, kw = M.match(text, nil, col)
+    if start then
+      return start, finish, Config.keywords[kw]
+    end
   end
-  -- Custom search expressions may start before the keyword.
+  -- The search expression may include context before the highlight span.
   local start, finish, kw = M.match(text)
   if Config.keywords[kw] then
     return start, finish, Config.keywords[kw]
