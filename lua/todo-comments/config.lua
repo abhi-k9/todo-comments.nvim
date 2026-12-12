@@ -146,7 +146,7 @@ local function compile_patterns()
   local patterns = type(hl.pattern) == "table" and hl.pattern or { hl.pattern }
   M.requires_colon = #patterns == 1 and patterns[1] == defaults.highlight.pattern
   M.hl_regex = {}
-  for _, pattern in pairs(patterns) do
+  for _, pattern in ipairs(patterns) do
     -- For a single keyword capture, mark its exact span so an identical
     -- word earlier in the line cannot move the highlight. Keep matchlist()
     -- for custom spans, nested captures and explicit match boundaries.

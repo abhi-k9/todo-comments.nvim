@@ -12,8 +12,43 @@ M.state = {}
 -- A parser can outlive a stop/start cycle. Register its callbacks only once.
 local watched_trees = setmetatable({}, { __mode = "k" })
 
+-- matchlist() returns the text of a capture, without its position. A plain
+-- lookup is enough unless that exact span occurs more than once on the line.
+local function capture_start(text, regex, span)
+  local first = text:find(span, 1, true)
+  if not text:find(span, first + 1, true) then
+    return first
+  end
+
+  -- Ask Vim which occurrence it chose. Move the match start to the first
+  -- capture without changing group numbering, greediness or backreferences.
+  -- In very-magic mode \( is literal, %( opens a non-capturing group and
+  -- parentheses inside a character class do not open groups.
+  regex = regex:gsub("\\z[se]", "")
+  local i, in_class = 1, false
+  while i <= #regex do
+    local ch = regex:sub(i, i)
+    if ch == "\\" or (not in_class and regex:sub(i, i + 1) == "%(") then
+      i = i + 1
+    elseif ch == "[" then
+      in_class = true
+    elseif ch == "]" then
+      in_class = false
+    elseif not in_class and ch == "(" then
+      local marked = regex:sub(1, i - 1) .. [[\zs]] .. regex:sub(i)
+      local ok, col = pcall(vim.fn.match, text, marked)
+      if ok and col >= 0 and text:sub(col + 1, col + #span) == span then
+        return col + 1
+      end
+      break
+    end
+    i = i + 1
+  end
+  return first
+end
+
 --- Return 1-based byte offsets (finish exclusive) into the original line.
---- The first capture supplies the span. An optional second capture names the keyword within it.
+--- The first capture supplies the span. The first recognized capture names the keyword.
 ---@return number? start, number? finish, string? kw
 function M.match(str, patterns)
   local max_line_len = Config.options.highlight.max_line_len
@@ -32,13 +67,19 @@ function M.match(str, patterns)
   end
 
   local flags = Config.options.highlight.case_sensitive and [[\v\C]] or [[\v\c]]
-  for _, pattern in pairs(patterns) do
+  for _, pattern in ipairs(patterns) do
     if type(pattern) == "string" then
-      local m = vim.fn.matchlist(str, flags .. pattern)
-      if m[2] and m[2] ~= "" then
-        local kw = m[3] ~= "" and m[3] or m[2]
-        local start = str:find(m[2], 1, true)
-        return start, start + #m[2], Config.spelling(kw)
+      local regex = flags .. pattern
+      local captures = vim.fn.matchlist(str, regex)
+      local span = captures[2]
+      if span and span ~= "" then
+        for i = 2, #captures do
+          local kw = Config.spelling(captures[i])
+          if Config.keywords[kw] then
+            local start = capture_start(str, regex, span)
+            return start, start + #span, kw
+          end
+        end
       end
     else
       local start, finish = pattern:match_str(str)

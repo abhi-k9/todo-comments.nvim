@@ -83,6 +83,40 @@ assert(highlight.match("TODO @TODO: later") == 7)
 local start, finish, kw = highlight.match(" #FIXME: nested")
 assert(start == 2 and finish == 8 and kw == "FIXME")
 
+-- The first capture is the span. A nested prefix group must not be used as
+-- the keyword, and a repeated span in a string must not steal the jump.
+todo.setup({ highlight = { pattern = [[.*((#|\@)(KEYWORDS))\s*:]], comments_only = true } })
+assert(vim.wait(1000, function()
+  return config.options.highlight.comments_only
+end))
+local repeated = "local s = 'λ #FIXME: skip' -- #FIXME: selected"
+local expected = assert(repeated:find("#FIXME: selected", 1, true))
+start, finish, kw = highlight.match(repeated)
+assert(start == expected and finish == expected + 6 and kw == "FIXME")
+api.nvim_buf_set_lines(buf, 0, -1, false, { "", repeated })
+vim.treesitter.start(buf, "lua")
+vim.treesitter.get_parser(buf, "lua"):parse()
+api.nvim_win_set_cursor(0, { 1, 0 })
+todo.jump_next({ keywords = { "FIXME" } })
+assert(vim.deep_equal(api.nvim_win_get_cursor(0), { 2, expected - 1 }))
+highlight.highlight(buf, 0, 1)
+assert(marks()[1][3] == expected - 2 and signs()[1].name == "todo-sign-FIX")
+
+-- Escapes, non-capturing groups and character classes can contain opening
+-- parentheses before the first capture. Explicit match boundaries may follow it.
+local prefixed = "λ (#FIXME earlier -- (#FIXME: chosen"
+for _, pattern in ipairs({
+  [[.*\((#(FIXME))\s*:]],
+  [[.*[()](#(FIXME))\s*:]],
+  [[.*%(\(|\))(#(FIXME))\s*:]],
+  [[.*\zs(#(FIXME))\ze\s*:]],
+  [[.*(#(FIXME))\s*:\zs.*]],
+}) do
+  assert(highlight.match(prefixed, pattern) == prefixed:find("#FIXME:", 1, true), pattern)
+end
+assert(highlight.match("#TODO: first #TODO: last", [[(#(TODO))\s*:]]) == 1)
+assert(select(3, highlight.match("FIXME: message", [[(FIXME):\s*(.*)]])) == "FIXME")
+
 todo.setup({ merge_keywords = false, keywords = { CUSTOM = { icon = "C" } } })
 todo.setup({ search = { wrap = true } })
 assert(vim.wait(1000, function()
