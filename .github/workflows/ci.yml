@@ -2,28 +2,86 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  checks:
+    name: Style and documentation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check pull request title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(build|chore|ci|docs|feat|fix|merge|perf|refactor|revert|style|test|wip)\([^)]+\)!?: [^A-Z[:space:]].*$'
+          if ! [[ "$TITLE" =~ $pattern ]]; then
+            echo "::error::Use a scoped title such as fix(search): keep the latest results"
+            exit 1
+          fi
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: JohnnyMorganz/stylua-action@v4
+        with:
+          token: ${{ github.token }}
+          version: v2.6.0
+          args: --check lua plugin tests
+      - name: Check for debug calls
+        run: |
+          if git grep -nP '^(?!\s*--).*\bdd\(' -- lua plugin; then
+            exit 1
+          fi
+      - uses: actions/checkout@v6
+        with:
+          repository: kdheepak/panvimdoc
+          ref: 3ff7d8a4c9f0e09719ae3f2d2831f9f3e964680c
+          path: .tests/panvimdoc
+          persist-credentials: false
+      - name: Verify generated help
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pandoc
+          PANVIMDOC=.tests/panvimdoc/panvimdoc.sh ./scripts/docs
+          git diff --exit-code -- doc/todo-comments.nvim.txt
+
   supported-versions:
     name: Neovim ${{ matrix.version }}
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
-        version: [v0.12.0, v0.13.0]
+        include:
+          - version: v0.12.0
+            sha256: 160b69125defb16e60b283b69be112fd4850d67ac8f9a752328c20ad43ec34af
+          - version: v0.13.0
+            sha256: c5729f72f4e1928b5a986237f6b9e0751471724734389c3d6110dab857a805a0
     steps:
       - uses: actions/checkout@v6
-      - uses: folke/github/neovim@main
         with:
-          version: ${{ matrix.version }}
+          persist-credentials: false
+      - name: Install Neovim and ripgrep
+        env:
+          VERSION: ${{ matrix.version }}
+          SHA256: ${{ matrix.sha256 }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 "https://github.com/neovim/neovim/releases/download/$VERSION/nvim-linux-x86_64.tar.gz" -o nvim.tar.gz
+          echo "$SHA256  nvim.tar.gz" | sha256sum -c -
+          tar -xzf nvim.tar.gz
+          echo "$PWD/nvim-linux-x86_64/bin" >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y ripgrep
+          rg --version
       - run: ./scripts/test
-
-  ci:
-    uses: folke/github/.github/workflows/ci.yml@main
-    secrets: inherit
-    with:
-      plugin: todo-comments.nvim
-      repo: folke/todo-comments.nvim
