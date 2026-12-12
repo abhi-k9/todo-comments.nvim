@@ -10,9 +10,11 @@ local function search_options(args)
   -- Neovim has already split fargs and unescaped spaces in directory names.
   local opts = {}
   for _, arg in ipairs(args) do
-    local key, value = arg:match("^(%w+)=(.*)$")
+    local key, value = arg:match("^([%w_]+)=(.*)$")
     if key == "cwd" or key == "keywords" then
       opts[key] = value
+    elseif key == "current_buffer_only" then
+      opts.current_buffer_only = value == "true"
     end
   end
   return opts
