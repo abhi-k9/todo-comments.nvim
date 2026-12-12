@@ -233,6 +233,29 @@ jumps use Vim regular expressions. Project search uses ripgrep syntax.
 <
 
 
+CUSTOM HIGHLIGHT PATTERNS ~
+
+The plugin uses Vim’s very magic mode (`\v`). The first capture sets the span
+for highlighting and the jump position. The first capture that matches a
+configured keyword or alias selects the icon and color. Keep `(KEYWORDS)` in
+the pattern so your configuration supplies the spellings.
+
+For example, the following buffer pattern includes the prefix in `#FIXME:` and
+`@TODO:`. The outer capture selects `#FIXME`, the next one captures `#`, and
+the innermost one selects `FIXME`. A jump lands on `#` and the sign uses the
+`FIX` icon.
+
+>lua
+    require("todo-comments").setup({
+      highlight = { pattern = [[.*((#|\@)(KEYWORDS))\s*:]] },
+    })
+<
+
+This changes highlighting and jumps only. Set `search.pattern` separately to
+narrow project searches, for example to `[[(?:#|@)(KEYWORDS):]]`. In a list of
+highlight patterns the first matching pattern wins.
+
+
 SEARCH OPTIONS ~
 
 `:TodoQuickFix`, `:TodoLocList`, `:TodoFzfLua`, and `:TodoTelescope` accept a
@@ -251,9 +274,12 @@ standard input. An empty search does not open a list window.
 
 The default search returns one result per matching line, at the first match for
 the requested keywords. On a line containing `TODO: first FIX: second`,
-`keywords=TODO` jumps to `TODO` and `keywords=FIX` jumps to `FIX`. If two
-searches target the same list, the latest request wins. Quickfix is shared
-across windows. Each window has its own location list.
+`keywords=TODO` jumps to `TODO` and `keywords=FIX` jumps to `FIX`.
+
+Starting another `:TodoQuickFix` stops the previous quickfix search, even from
+a different window. A new `:TodoLocList` only cancels the previous location
+search in the same window. Other windows, Trouble and pickers can keep
+searching. Cancelled searches leave the list alone and produce no warnings.
 
 >vim
     :TodoQuickFix current_buffer_only=true
