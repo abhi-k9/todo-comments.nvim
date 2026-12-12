@@ -27,10 +27,22 @@ Run the suite on both 0.12 and 0.13 when changing Neovim API calls.
 The runner exits silently on success and prints the failed assertion on error.
 To select a particular binary, run `NVIM=/path/to/nvim ./scripts/test`.
 The suite exercises real buffers, folds, split windows, extmarks and syntax highlighting.
-It stubs the fzf-lua picker and simulates a delayed list callback. With `rg` on your path it also
+It stubs the fzf-lua picker and delivers search results out of order. With `rg` on your path it also
 runs [search integration tests](tests/search.lua) for project files and unsaved buffers.
 For changes to an integration, also try the affected command with that plugin installed.
 For an end-to-end search, put `rg` on your path and run `:TodoQuickFix` or `:TodoLocList` in the clean session above.
+
+### Compare jump and redraw performance
+
+Run the same [benchmark](tests/benchmark.lua) from each checkout with the same Neovim binary.
+It reports the median of five runs, with no pass or fail threshold for speed.
+
+```sh
+nvim -u NONE -i NONE -n -l tests/benchmark.lua
+```
+
+One jump workload has a colon only on the target line. The other forces a full match attempt on
+every line. The redraw workload checks that updating 20 individual rows retains all 5,000 signs.
 
 ## Find the code for a change
 
@@ -50,5 +62,10 @@ For an end-to-end search, put `rg` on your path and run `:TodoQuickFix` or `:Tod
   List searches use a ripgrep expression over files on disk or a buffer snapshot passed on stdin.
   Buffer results use the original buffer number so a window switch cannot redirect the match.
   When changing what counts as a keyword, check both patterns in `config.lua`.
-- `Highlight.match` returns 1-based byte offsets with an exclusive end. Extmarks take zero-based rows and
-  byte columns. Ripgrep reports 1-based lines and columns. Convert at the call into each consumer.
+- `Highlight.match` returns the matched spelling and `Highlight.search_match` returns its primary keyword.
+  Both use 1-based byte positions with an exclusive end. Use the column from ripgrep when formatting
+  results so a later keyword on the same line cannot override a filter.
+- Extmarks use zero-based rows and byte columns. The highlight namespace and sign group share the
+  same row boundaries. Clear just that range in each namespace when repainting.
+- [Matching tests](tests/matching.lua) run after a reset with the default pattern. They cover byte
+  positions, changes to filetype exclusions, literal aliases and repeated setup calls.
