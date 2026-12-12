@@ -36,6 +36,8 @@ function M.process(lines, buf)
 end
 
 --- Search files or a snapshot of the invoking buffer. Deliver results on Neovim's main loop.
+--- The returned function cancels this search only. Cancelled searches never call cb.
+---@return fun()|nil cancel
 function M.search(cb, opts)
   opts = opts or {}
   if not Config.loaded then
@@ -64,7 +66,14 @@ function M.search(cb, opts)
     table.insert(args, vim.fn.fnamemodify(opts.cwd or ".", ":p"))
   end
 
+  local done = false
   local function on_exit(result)
+    -- The process may already have exited when a newer request cancels it.
+    -- Drop queued output before reporting errors or parsing a large result.
+    if done then
+      return
+    end
+    done = true
     if buf and not vim.api.nvim_buf_is_valid(buf) then
       return cb({})
     end
@@ -79,9 +88,20 @@ function M.search(cb, opts)
     cb(M.process(vim.split(result.stdout or "", "\n", { plain = true, trimempty = true }), buf))
   end
 
-  local ok, err = pcall(vim.system, args, { text = true, stdin = stdin }, vim.schedule_wrap(on_exit))
+  local ok, job = pcall(vim.system, args, { text = true, stdin = stdin }, vim.schedule_wrap(on_exit))
   if not ok then
-    Util.error(tostring(err))
+    Util.error(tostring(job))
+    return
+  end
+
+  return function()
+    if done then
+      return
+    end
+    done = true
+    if not job:is_closing() then
+      job:kill("sigterm")
+    end
   end
 end
 
@@ -105,19 +125,26 @@ function M.setloclist(opts)
   M.setlist(opts, true)
 end
 
--- Quickfix is global. Each location list has its own window and request order.
--- Weak values let callbacks be collected when a job fails to start.
-local pending = setmetatable({}, { __mode = "v" })
+-- Key 0 is the global quickfix list. Location lists are keyed by window ID.
+-- Standalone searches (including Trouble) have independent lifetimes.
+local pending = {} ---@type table<integer, fun()>
+
+function M.cancel_lists()
+  for _, cancel in pairs(pending) do
+    cancel()
+  end
+  pending = {}
+end
 
 function M.setlist(opts, use_loclist)
   opts = parse_opts(opts) or {}
   -- Location lists belong to the invoking window, which may close or lose focus during the search.
   local owner = vim.api.nvim_get_current_win()
   local destination = use_loclist and owner or 0
-  local function populate(results)
-    if pending[destination] ~= populate then
-      return
-    end
+  if pending[destination] then
+    pending[destination]()
+  end
+  pending[destination] = M.search(function(results)
     pending[destination] = nil
     if use_loclist then
       if not vim.api.nvim_win_is_valid(owner) then
@@ -142,9 +169,7 @@ function M.setlist(opts, use_loclist)
     if list.winid ~= 0 then
       Highlight.attach(list.winid, true)
     end
-  end
-  pending[destination] = populate
-  M.search(populate, opts)
+  end, opts)
 end
 
 return M

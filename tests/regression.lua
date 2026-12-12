@@ -90,46 +90,12 @@ if vim.fn.executable("rg") == 1 then
   dofile("tests/search.lua")
 end
 
--- The search callback may arrive after the user has switched windows.
-local search = require("todo-comments.search")
-local deliver
-search.search = function(cb)
-  deliver = cb
-end
-local owner = api.nvim_get_current_win()
-search.setloclist({ open = false })
-vim.cmd("vnew")
-deliver({ { bufnr = buf, lnum = 3, col = 1, text = "TODO" } })
-assert(#vim.fn.getloclist(owner) == 1 and #vim.fn.getloclist(0) == 0)
-
--- A late result must not replace a newer list, even after the newer search
--- has completed. The two windows and quickfix each have independent requests.
-search.setqflist({ open = false })
-local old_qf = deliver
-search.setloclist({ open = false })
-local old_loc = deliver
-search.setqflist({ open = false })
-local new_qf = deliver
-search.setloclist({ open = false })
-local new_loc = deliver
-api.nvim_win_call(owner, function()
-  search.setloclist({ open = false })
-end)
-local function result(text)
-  return { { bufnr = buf, lnum = 3, col = 1, text = text } }
-end
-new_qf(result("quickfix"))
-old_qf(result("stale"))
-new_loc(result("current"))
-old_loc(result("stale"))
-deliver(result("other"))
-assert(vim.fn.getqflist()[1].text == "quickfix")
-assert(vim.fn.getloclist(0)[1].text == "current")
-assert(vim.fn.getloclist(owner)[1].text == "other")
+dofile("tests/cancellation.lua")
 
 -- A closed fold should cost one row. Opening it in another split must paint newly
 -- exposed comments even when the cursor and the window's top line stay put.
 todo.disable()
+vim.cmd("vnew")
 local folded = api.nvim_get_current_buf()
 local lines = {}
 for i = 1, 1000 do
