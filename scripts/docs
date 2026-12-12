@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+# Omit machine-specific metadata so regeneration can be checked with git diff.
+exec "${PANVIMDOC:-panvimdoc.sh}" --input-file README.md --project-name todo-comments.nvim \
+  --vim-version Neovim --description 'todo-comments.nvim docs' --toc true \
+  --demojify true --treesitter true --no-date true --no-vim-version true

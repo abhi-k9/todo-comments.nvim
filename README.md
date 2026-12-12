@@ -15,7 +15,7 @@ see the [contributor guide](CONTRIBUTING.md).
 - configurable **signs**
 - search project files or the current buffer in a **quickfix** or **location** list
 - open todos in [Trouble](https://github.com/folke/trouble.nvim)
-- search todos with [Telescope](https://github.com/nvim-telescope/telescope.nvim) & [FzfLua](https://github.com/ibhagwan/fzf-lua)
+- search todos with [Telescope](https://github.com/nvim-telescope/telescope.nvim), [fzf-lua](https://github.com/ibhagwan/fzf-lua) or [Snacks](https://github.com/folke/snacks.nvim)
 
 ## ⚡️ Requirements
 
@@ -85,7 +85,7 @@ Todo comes with the following defaults:
     case_sensitive = true, -- match keyword case in buffers, jumps and project searches
     comments_only = true, -- use Tree-sitter or Vim syntax to recognize comments
     comments_only_ft_override = {}, -- e.g. { markdown = false } to include headings and prose
-    max_line_len = 400, -- ignore lines longer than this
+    max_line_len = 400, -- skip longer lines (in bytes) when highlighting and jumping
     exclude = {}, -- list of file types to exclude highlighting
     throttle = 200, -- milliseconds between redraws
   },
@@ -116,6 +116,25 @@ Todo comes with the following defaults:
   },
 }
 ```
+
+### Custom keywords
+
+Use `alt` for additional spellings that share an icon, color and sign. Aliases are literal
+strings, so punctuation such as the question mark in `CHECK?` needs no escaping.
+An explicit keyword takes precedence over an alias of the same name.
+
+```lua
+require("todo-comments").setup({
+  merge_keywords = false,
+  keywords = {
+    REVIEW = { icon = "R", color = "hint", alt = { "CHECK?" } },
+  },
+})
+```
+
+This recognizes `REVIEW:` and `CHECK?:`. Omit `merge_keywords = false` to keep the built-in
+keywords too. Later `setup()` calls preserve earlier settings. With merging disabled, supplying
+a new `keywords` table replaces the whole set.
 
 ### Jumping
 
@@ -151,6 +170,10 @@ With `highlight.comments_only = true`, highlighting and jumps use the active Tre
 highlighter or Vim syntax to identify comments. Project searches use a text pattern and may also find
 keywords in strings and documentation.
 
+The default buffer pattern picks the last matching keyword on a line. For example,
+`local TODO = 0 -- TODO: check this` highlights the comment. The `highlight.max_line_len`
+limit counts bytes. The default ripgrep search still returns matches on longer lines.
+
 To include Markdown prose and recognize mixed-case keywords such as `FixMe:`, use the following settings.
 The case option applies to highlighting, jumps, keyword filters and ripgrep searches.
 
@@ -179,6 +202,26 @@ require("todo-comments").setup({
 })
 ```
 
+### Custom highlight patterns
+
+The plugin uses Vim's very magic mode (`\v`). The first capture sets the span for highlighting
+and the jump position. The first capture that matches a configured keyword or alias selects the
+icon and color. Keep `(KEYWORDS)` in the pattern so your configuration supplies the spellings.
+
+For example, the following buffer pattern includes the prefix in `#FIXME:` and `@TODO:`.
+The outer capture selects `#FIXME`, the next one captures `#`, and the innermost one selects
+`FIXME`. A jump lands on `#` and the sign uses the `FIX` icon.
+
+```lua
+require("todo-comments").setup({
+  highlight = { pattern = [[.*((#|\@)(KEYWORDS))\s*:]] },
+})
+```
+
+This changes highlighting and jumps only. Set `search.pattern` separately to narrow project
+searches, for example to `[[(?:#|@)(KEYWORDS):]]`. In a list of highlight patterns the first
+matching pattern wins.
+
 ### Search options
 
 `:TodoQuickFix`, `:TodoLocList`, `:TodoFzfLua`, and `:TodoTelescope` accept a search directory
@@ -191,7 +234,16 @@ List aliases explicitly to include them. For example, this search includes both 
 
 `:TodoQuickFix` and `:TodoLocList` also accept `current_buffer_only=true`. This searches a snapshot
 of the invoking buffer, including unsaved edits and unnamed buffers. It takes precedence over `cwd`
-and sends the text to ripgrep on standard input. An empty search leaves the list window closed.
+and sends the text to ripgrep on standard input. An empty search does not open a list window.
+
+The default search returns one result per matching line, at the first match for the requested
+keywords. On a line containing `TODO: first FIX: second`, `keywords=TODO` jumps to `TODO` and
+`keywords=FIX` jumps to `FIX`.
+
+Starting another `:TodoQuickFix` stops the previous quickfix search, even from a different
+window. A new `:TodoLocList` only cancels the previous location search in the same window.
+Other windows, Trouble and pickers can keep searching. Cancelled searches leave the list
+alone and produce no warnings.
 
 ```vim
 :TodoQuickFix current_buffer_only=true
@@ -212,15 +264,20 @@ This opens project matches in the invoking window’s location list.
 
 ### 🚦 `:Trouble todo`
 
-List all project todos in [trouble](https://github.com/folke/trouble.nvim)
+[Trouble](https://github.com/folke/trouble.nvim) groups matches by their primary keyword.
+For example, the following filter includes `FIX` and its aliases such as `FIXME` and `BUG`.
 
-Use Trouble's filtering: `Trouble todo filter = {tag = {TODO,FIX,FIXME}}`
-
-> See screenshot at the top
+```vim
+:Trouble todo filter = {tag = {TODO,FIX}}
+```
 
 ### 🔭 `:TodoTelescope`
 
-Search through all project todos with Telescope
+Search project todos with Telescope after loading the extension.
+
+```lua
+require("telescope").load_extension("todo-comments")
+```
 
 ![image](https://user-images.githubusercontent.com/292349/118135371-ccb91200-b3b7-11eb-9002-66af3b683cf0.png)
 
@@ -230,6 +287,14 @@ Search project todos with fzf-lua. From Lua, pass a directory and a list of keyw
 
 ```lua
 require("todo-comments.fzf").todo({ cwd = ".", keywords = { "TODO", "NOTE" } })
+```
+
+### Snacks picker
+
+With Snacks and its picker enabled before todo-comments setup, open the picker from Lua.
+
+```lua
+Snacks.picker.todo_comments({ keywords = { "TODO", "FIXME" } })
 ```
 
 <!-- markdownlint-disable-file MD033 -->

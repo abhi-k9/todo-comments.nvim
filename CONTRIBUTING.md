@@ -27,10 +27,41 @@ Run the suite on both 0.12 and 0.13 when changing Neovim API calls.
 The runner exits silently on success and prints the failed assertion on error.
 To select a particular binary, run `NVIM=/path/to/nvim ./scripts/test`.
 The suite exercises real buffers, folds, split windows, extmarks and syntax highlighting.
-It stubs the fzf-lua picker and simulates a delayed list callback. With `rg` on your path it also
-runs [search integration tests](tests/search.lua) for project files and unsaved buffers.
+It stubs the fzf-lua picker. The [cancellation tests](tests/cancellation.lua) control process exit
+and callback ordering, including results already queued on Neovim's main loop. With `rg` on your
+path the suite also runs [search integration tests](tests/search.lua) for project files and unsaved buffers.
 For changes to an integration, also try the affected command with that plugin installed.
 For an end-to-end search, put `rg` on your path and run `:TodoQuickFix` or `:TodoLocList` in the clean session above.
+
+### Compare jump and redraw performance
+
+Run the same [benchmark](tests/benchmark.lua) from each checkout with the same Neovim binary.
+It reports the median of five runs, with no pass or fail threshold for speed.
+
+```sh
+nvim -u NONE -i NONE -n -l tests/benchmark.lua
+```
+
+One jump workload has a colon only on the target line. The other forces a full match attempt on
+every line. The redraw workload checks that updating 20 individual rows retains all 5,000 signs.
+
+## Update help and check a pull request
+
+Edit [README.md](README.md) first. With Pandoc installed and a checkout of
+[panvimdoc](https://github.com/kdheepak/panvimdoc) next to this repository, run the following
+commands from the plugin root.
+
+```sh
+PANVIMDOC=../panvimdoc/panvimdoc.sh ./scripts/docs
+stylua --check lua plugin tests
+git diff --check
+```
+
+If `panvimdoc.sh` is on your path, `./scripts/docs` finds it automatically. Commit the regenerated
+`doc/todo-comments.nvim.txt` with the README. [CI](.github/workflows/ci.yml) pins the panvimdoc
+revision, checks for help drift and debug calls, and runs the suite with ripgrep on both Neovim
+versions. The workflow has read-only access. Use a scoped pull request title with a lowercase
+description such as `fix(search): preserve the invoking window`.
 
 ## Find the code for a change
 
@@ -50,5 +81,22 @@ For an end-to-end search, put `rg` on your path and run `:TodoQuickFix` or `:Tod
   List searches use a ripgrep expression over files on disk or a buffer snapshot passed on stdin.
   Buffer results use the original buffer number so a window switch cannot redirect the match.
   When changing what counts as a keyword, check both patterns in `config.lua`.
-- `Highlight.match` returns 1-based byte offsets with an exclusive end. Extmarks take zero-based rows and
-  byte columns. Ripgrep reports 1-based lines and columns. Convert at the call into each consumer.
+- `Highlight.match` returns the matched spelling and `Highlight.search_match` returns its primary keyword.
+  Both use 1-based byte positions with an exclusive end. Use the column from ripgrep when formatting
+  results so a later keyword on the same line cannot override a filter.
+- Extmarks use zero-based rows and byte columns. The highlight namespace and sign group share the
+  same row boundaries. Clear just that range in each namespace when repainting.
+- Simple keyword captures use compiled Vim expressions with explicit byte boundaries. For complex
+  patterns, `matchlist()` supplies the capture text. When the same span occurs twice, the matcher
+  asks Vim for the position of the first capture using `\zs`. [Matching tests](tests/matching.lua)
+  exercise nested groups, repeated text, literal aliases, filetype changes and repeated setup calls.
+
+## Search lifetime
+
+`Search.search(callback, opts)` returns a cancellation function when a process starts.
+Calling it more than once is safe. It sends SIGTERM to a running job and discards any queued
+output before notifications, parsing or callback delivery. A failed launch returns `nil`.
+
+The list commands track one cancellation function for quickfix and one per location-list window.
+Reset cancels those jobs before unloading the modules. Direct callers such as Trouble own their
+searches independently.

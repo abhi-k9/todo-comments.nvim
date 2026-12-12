@@ -15,6 +15,8 @@ M.options = {}
 M.loaded = false
 
 M.ns = vim.api.nvim_create_namespace("todo-comments")
+-- Neovim stores placed signs in the namespace named after their group.
+M.sign_ns = vim.api.nvim_create_namespace("todo-signs")
 
 --- @class TodoOptions
 -- TODO: add support for markdown todos
@@ -59,7 +61,7 @@ local defaults = {
     case_sensitive = true, -- match keyword case in buffers, jumps and project searches
     comments_only = true, -- use Tree-sitter or Vim syntax to recognize comments
     comments_only_ft_override = {}, -- e.g. { markdown = false } to include headings and prose
-    max_line_len = 400, -- ignore lines longer than this
+    max_line_len = 400, -- skip longer lines (in bytes) when highlighting and jumping
     exclude = {}, -- list of file types to exclude highlighting
     throttle = 200, -- milliseconds between redraws
   },
@@ -100,12 +102,19 @@ function M.spelling(kw)
   return spellings[vim.fn.tolower(kw)] or kw
 end
 
-local function tags(keywords)
-  local kws = keywords or vim.tbl_keys(M.keywords)
+-- Keyword spellings are literal. Vim's very-magic mode gives additional
+-- characters (for example @ and %) a special meaning that ripgrep does not.
+local rg_special = [=[\.^$*+?()[]{}|]=]
+local vim_special = rg_special .. "<>=~@&%"
+
+local function tags(kws, special)
   -- Prefer the longer spelling when alternatives share a prefix (e.g. FIX and FIXME).
   table.sort(kws, function(a, b)
     return #a > #b
   end)
+  for i, kw in ipairs(kws) do
+    kws[i] = vim.fn.escape(kw, special)
+  end
   return table.concat(kws, "|")
 end
 
@@ -118,28 +127,58 @@ function M.search_regex(keywords)
     keywords = vim.tbl_filter(function(kw)
       return M.keywords[M.spelling(kw)] ~= nil
     end, keywords)
-    if #keywords == 0 then
-      return [[\b\B]] -- No position can meet both boundary conditions.
-    end
   end
-  local pattern = M.options.search.pattern:gsub("KEYWORDS", tags(keywords))
+  local names = keywords and tags(keywords, rg_special) or M.keyword_pattern
+  if names == "" then
+    return [[\b\B]] -- No position can meet both boundary conditions.
+  end
+  local pattern = M.options.search.pattern:gsub("KEYWORDS", { KEYWORDS = names })
   return M.options.highlight.case_sensitive and pattern or "(?i)" .. pattern
+end
+
+local function compile_patterns()
+  local hl = M.options.highlight
+  local flags = hl.case_sensitive and [[\v\C]] or [[\v\c]]
+  local names = tags(vim.tbl_keys(M.keywords), vim_special)
+  M.keyword_pattern = tags(vim.tbl_keys(M.keywords), rg_special)
+  M.search_keyword = vim.regex(flags .. "^(" .. names .. ")")
+
+  local patterns = type(hl.pattern) == "table" and hl.pattern or { hl.pattern }
+  M.requires_colon = #patterns == 1 and patterns[1] == defaults.highlight.pattern
+  M.hl_regex = {}
+  for _, pattern in ipairs(patterns) do
+    -- For a single keyword capture, mark its exact span so an identical
+    -- word earlier in the line cannot move the highlight. Keep matchlist()
+    -- for custom spans, nested captures and explicit match boundaries.
+    local regex
+    if pattern:match("^[^()|]*%(KEYWORDS%)[^()|]*$") and not pattern:find([[\z]], 1, true) then
+      local marked = pattern:gsub("%(KEYWORDS%)", [[(\zs(KEYWORDS)\ze)]])
+      local ok, compiled = pcall(vim.regex, flags .. marked:gsub("KEYWORDS", { KEYWORDS = names }))
+      regex = ok and compiled
+    end
+    M.hl_regex[#M.hl_regex + 1] = regex or pattern:gsub("KEYWORDS", { KEYWORDS = names })
+  end
 end
 
 local function setup(options)
   -- Later setup calls can override individual settings from an earlier call.
-  M.options = vim.tbl_deep_extend("force", {}, defaults, M.options, options)
+  local base = M.loaded and M.options or defaults
+  M.options = vim.tbl_deep_extend("force", {}, base, options)
 
-  -- Replace the keyword table when merging is disabled.
-  if options.keywords and options.merge_keywords == false then
+  -- A later, unrelated setup call must preserve a replacement keyword set.
+  if options.keywords and not M.options.merge_keywords then
     M.options.keywords = options.keywords
+  elseif options.merge_keywords and not base.merge_keywords then
+    M.options.keywords = vim.tbl_deep_extend("force", {}, defaults.keywords, M.options.keywords)
   end
 
   M.keywords = {}
   for kw, opts in pairs(M.options.keywords) do
     M.keywords[kw] = kw
     for _, alt in pairs(opts.alt or {}) do
-      M.keywords[alt] = kw
+      if not M.options.keywords[alt] then
+        M.keywords[alt] = kw
+      end
     end
   end
 
@@ -150,14 +189,7 @@ local function setup(options)
     end
   end
 
-  -- Buffer scans use Vim patterns. Only the keyword alternation is shared with ripgrep.
-  M.hl_regex = {}
-  local keywords = tags()
-  local patterns = M.options.highlight.pattern
-  patterns = type(patterns) == "table" and patterns or { patterns }
-  for _, p in pairs(patterns) do
-    M.hl_regex[#M.hl_regex + 1] = p:gsub("KEYWORDS", keywords)
-  end
+  compile_patterns()
   M.colors()
   M.signs()
   require("todo-comments.highlight").start()
