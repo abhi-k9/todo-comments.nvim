@@ -34,6 +34,11 @@ for _, style in ipairs({ "wide", "wide_bg", "wide_fg" }) do
   local first = marks()[1]
   assert(first and first[2] == 2 and first[3] == 0 and first[4].end_col == 4, style)
 end
+api.nvim_buf_set_lines(buf, 3, 3, false, { "—TODO→" })
+vim.cmd("syntax match Comment /^—TODO.*/")
+highlight.highlight(buf, 3, 3)
+local wide = api.nvim_buf_get_extmarks(buf, config.ns, { 3, 0 }, { 3, -1 }, { details = true })[1]
+assert(wide[3] == 0 and wide[4].end_col == #"—TODO→")
 api.nvim_win_set_cursor(0, { 1, 0 })
 todo.jump_next()
 assert(vim.deep_equal(api.nvim_win_get_cursor(0), { 3, 0 }), "jump skipped a comment or selected a string")
@@ -96,6 +101,31 @@ search.setloclist({ open = false })
 vim.cmd("vnew")
 deliver({ { bufnr = buf, lnum = 3, col = 1, text = "TODO" } })
 assert(#vim.fn.getloclist(owner) == 1 and #vim.fn.getloclist(0) == 0)
+
+-- A late result must not replace a newer list, even after the newer search
+-- has completed. The two windows and quickfix each have independent requests.
+search.setqflist({ open = false })
+local old_qf = deliver
+search.setloclist({ open = false })
+local old_loc = deliver
+search.setqflist({ open = false })
+local new_qf = deliver
+search.setloclist({ open = false })
+local new_loc = deliver
+api.nvim_win_call(owner, function()
+  search.setloclist({ open = false })
+end)
+local function result(text)
+  return { { bufnr = buf, lnum = 3, col = 1, text = text } }
+end
+new_qf(result("quickfix"))
+old_qf(result("stale"))
+new_loc(result("current"))
+old_loc(result("stale"))
+deliver(result("other"))
+assert(vim.fn.getqflist()[1].text == "quickfix")
+assert(vim.fn.getloclist(0)[1].text == "current")
+assert(vim.fn.getloclist(owner)[1].text == "other")
 
 -- A closed fold should cost one row. Opening it in another split must paint newly
 -- exposed comments even when the cursor and the window's top line stay put.
@@ -227,4 +257,5 @@ assert(not highlight.enabled and highlight.timer == nil)
 assert(package.loaded["todo-comments-extra"] == other and package.loaded["todo-other"] == other)
 package.loaded["todo-comments-extra"] = nil
 package.loaded["todo-other"] = nil
+dofile("tests/matching.lua")
 assert(vim.v.errmsg == "", vim.v.errmsg)

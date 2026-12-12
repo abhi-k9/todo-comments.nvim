@@ -22,6 +22,10 @@ function M.match(str, patterns)
     return
   end
 
+  if not patterns and Config.requires_colon and not str:find(":", 1, true) then
+    return
+  end
+
   patterns = patterns or Config.hl_regex
   if type(patterns) ~= "table" then
     patterns = { patterns }
@@ -29,13 +33,43 @@ function M.match(str, patterns)
 
   local flags = Config.options.highlight.case_sensitive and [[\v\C]] or [[\v\c]]
   for _, pattern in pairs(patterns) do
-    local m = vim.fn.matchlist(str, flags .. pattern)
-    if #m > 1 and m[2] then
-      local match = m[2]
-      local kw = m[3] ~= "" and m[3] or m[2]
-      local start = str:find(match, 1, true)
-      return start, start + #match, Config.spelling(kw)
+    if type(pattern) == "string" then
+      local m = vim.fn.matchlist(str, flags .. pattern)
+      if m[2] and m[2] ~= "" then
+        local kw = m[3] ~= "" and m[3] or m[2]
+        local start = str:find(m[2], 1, true)
+        return start, start + #m[2], Config.spelling(kw)
+      end
+    else
+      local start, finish = pattern:match_str(str)
+      if start and start < finish then
+        local kw = Config.spelling(str:sub(start + 1, finish))
+        if Config.keywords[kw] then
+          return start + 1, finish + 1, kw
+        end
+      end
     end
+  end
+end
+
+--- A grep result already identifies the match. Use its 1-based byte column so
+--- another keyword on the line cannot change the result's tag or displayed text.
+---@return number? start, number? finish, string? tag Canonical keyword for rendering
+function M.search_match(text, col)
+  col = tonumber(col)
+  if col and col > 0 then
+    local _, length = Config.search_keyword:match_str(text:sub(col))
+    if length and length > 0 then
+      local tag = Config.keywords[Config.spelling(text:sub(col, col + length - 1))]
+      if tag then
+        return col, col + length, tag
+      end
+    end
+  end
+  -- Custom search expressions may start before the keyword.
+  local start, finish, kw = M.match(text)
+  if Config.keywords[kw] then
+    return start, finish, Config.keywords[kw]
   end
 end
 
@@ -82,18 +116,37 @@ function M.is_comment(buf, row, col)
   end
 end
 
----@param buf number
----@param ns number
----@param hl string
----@param line number
----@param from number
----@param to number
-local function add_highlight(buf, ns, hl, line, from, to)
-  vim.api.nvim_buf_set_extmark(buf, ns, line, from, {
+local groups = { fg = "TodoFg", bg = "TodoBg", wide = "TodoBg", wide_bg = "TodoBg", wide_fg = "TodoFg" }
+
+local function add_highlight(buf, row, kw, style, from, to)
+  if not groups[style] or from >= to then
+    return
+  end
+  vim.api.nvim_buf_set_extmark(buf, Config.ns, row, from, {
     end_col = to,
-    hl_group = hl,
+    hl_group = groups[style] .. kw,
     priority = 500,
   })
+end
+
+-- Extmarks use zero-based byte columns and an exclusive end. Wide styles
+-- include the adjacent codepoints, which may each occupy several bytes.
+local function paint(buf, row, line, kw, start, finish, continuation)
+  local hl = Config.options.highlight
+  if not continuation then
+    add_highlight(buf, row, kw, hl.before, 0, start)
+    local left, right = start, finish
+    if hl.keyword == "wide" or hl.keyword == "wide_bg" or hl.keyword == "wide_fg" then
+      if left > 0 then
+        left = left - 1 + vim.str_utf_start(line, left)
+      end
+      if right < #line then
+        right = right + 1 + vim.str_utf_end(line, right + 1)
+      end
+    end
+    add_highlight(buf, row, kw, hl.keyword, left, right)
+  end
+  add_highlight(buf, row, kw, hl.after, finish, #line)
 end
 
 function M.get_state(buf)
@@ -168,22 +221,19 @@ function M._update()
   end
 end
 
+-- Clear both namespaces over the same half-open range. Enumerating all signs
+-- made the cost of a single edit grow with the number of todos in the buffer.
+local function clear(buf, first, stop)
+  vim.api.nvim_buf_clear_namespace(buf, Config.ns, first, stop)
+  vim.api.nvim_buf_clear_namespace(buf, Config.sign_ns, first, stop)
+end
+
 --- Rebuild extmarks and signs for the inclusive, zero-based row range [first, last].
 function M.highlight(buf, first, last)
-  if not vim.api.nvim_buf_is_valid(buf) then
+  if not vim.api.nvim_buf_is_loaded(buf) then
     return
   end
-
-  vim.api.nvim_buf_clear_namespace(buf, Config.ns, first, last + 1)
-
-  -- Signs live outside the extmark namespace and use 1-based line numbers.
-  if Config.has_signs then
-    for _, sign in pairs(vim.fn.sign_getplaced(buf, { group = "todo-signs" })[1].signs) do
-      if sign.lnum - 1 >= first and sign.lnum - 1 <= last then
-        vim.fn.sign_unplace("todo-signs", { buffer = buf, id = sign.id })
-      end
-    end
-  end
+  clear(buf, first, last + 1)
 
   local hl = Config.options.highlight
   local comments_only = M.comments_only(buf)
@@ -233,36 +283,8 @@ function M.highlight(buf, first, last)
     end
     local opts = Config.options.keywords[kw]
     if opts then
-      -- Extmark columns are zero-based byte offsets with an exclusive end.
-      start = start - 1
-      finish = finish - 1
-
-      local hl_fg = "TodoFg" .. kw
-      local hl_bg = "TodoBg" .. kw
-
-      if hl.enable and not is_multiline then
-        if hl.before == "fg" then
-          add_highlight(buf, Config.ns, hl_fg, lnum, 0, start)
-        elseif hl.before == "bg" then
-          add_highlight(buf, Config.ns, hl_bg, lnum, 0, start)
-        end
-
-        -- Wide styles extend one byte on each side, clipped to the extmark's legal line bounds.
-        if hl.keyword == "wide" or hl.keyword == "wide_bg" then
-          add_highlight(buf, Config.ns, hl_bg, lnum, math.max(start - 1, 0), math.min(finish + 1, #line))
-        elseif hl.keyword == "wide_fg" then
-          add_highlight(buf, Config.ns, hl_fg, lnum, math.max(start - 1, 0), math.min(finish + 1, #line))
-        elseif hl.keyword == "bg" then
-          add_highlight(buf, Config.ns, hl_bg, lnum, start, finish)
-        elseif hl.keyword == "fg" then
-          add_highlight(buf, Config.ns, hl_fg, lnum, start, finish)
-        end
-      end
-
-      if hl.enable and hl.after == "fg" then
-        add_highlight(buf, Config.ns, hl_fg, lnum, finish, #line)
-      elseif hl.enable and hl.after == "bg" then
-        add_highlight(buf, Config.ns, hl_bg, lnum, finish, #line)
+      if hl.enable then
+        paint(buf, lnum, line, kw, start - 1, finish - 1, is_multiline)
       end
 
       -- Only the first line of a multiline comment gets a sign.
@@ -314,6 +336,13 @@ function M.is_valid_buf(buf)
   return not vim.tbl_contains(Config.options.highlight.exclude, vim.bo[buf].filetype)
 end
 
+local function deactivate(buf)
+  if M.state[buf] then
+    M.state[buf] = nil
+    clear(buf, 0, -1)
+  end
+end
+
 --- Watch the window's buffer for edits and schedule a redraw. Picker previews and
 --- list windows can force attachment to bypass normal window and buffer filters.
 ---@param win? number
@@ -336,8 +365,12 @@ function M.attach(win, force)
         M.invalidate(buf, 0, -1)
       end,
       on_lines = function(_event, _buf, _tick, first, last, last_new)
-        if M.state[buf] and not M.is_valid_buf(buf) then
-          M.state[buf] = nil
+        if not M.state[buf] then
+          return
+        end
+        if not M.is_valid_buf(buf) then
+          deactivate(buf)
+          return
         end
         if last ~= last_new then
           -- Extmarks follow inserted and deleted lines, but row-indexed cache entries do not.
@@ -385,11 +418,9 @@ function M.stop()
   -- Existing callbacks now see no state. The next attach creates a fresh redraw cache.
   M.state = {}
 
-  ---@diagnostic disable-next-line: missing-parameter
-  vim.fn.sign_unplace("todo-signs")
-  for buf, _ in pairs(M.bufs) do
-    if vim.api.nvim_buf_is_valid(buf) then
-      pcall(vim.api.nvim_buf_clear_namespace, buf, Config.ns, 0, -1)
+  for buf in pairs(M.bufs) do
+    if vim.api.nvim_buf_is_loaded(buf) then
+      clear(buf, 0, -1)
     end
   end
 end
@@ -414,6 +445,14 @@ function M.start()
   vim.api.nvim_create_autocmd("FileType", {
     group = group,
     callback = function(ev)
+      if not M.is_valid_buf(ev.buf) then
+        deactivate(ev.buf)
+        return
+      end
+      -- Filetype changes can make an already visible buffer eligible again.
+      for _, win in ipairs(vim.fn.win_findbuf(ev.buf)) do
+        M.attach(win)
+      end
       M.invalidate(ev.buf, 0, -1)
     end,
   })

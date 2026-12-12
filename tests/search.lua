@@ -59,6 +59,13 @@ assert(
 )
 assert(vim.fn.getqflist()[1].text == "HACK: third")
 vim.cmd("cclose")
+vim.fn.writefile({ "TODO: first FIXME: second", ("λ"):rep(210) .. " TODO: long" }, file)
+items = results({ cwd = dir, keywords = "TODO" })
+assert(#items == 2 and items[1].tag == "TODO" and items[1].text == "TODO: first FIXME: second")
+assert(items[2].col == 422 and items[2].message == "long")
+items = results({ cwd = dir, keywords = "FIXME" })
+assert(#items == 1 and items[1].tag == "FIX" and items[1].col == 13 and items[1].end_col == 18)
+
 vim.fn.writefile({ "fixMe: mixed", "FIX: separate", "fIxMe: second" }, file)
 assert(#results({ cwd = dir, keywords = "FIXME", disable_not_found_warnings = true }) == 0)
 require("todo-comments").setup({ highlight = { case_sensitive = false } })
@@ -71,5 +78,14 @@ require("todo-comments").setup({ highlight = { case_sensitive = true } })
 assert(vim.wait(1000, function()
   return config.options.highlight.case_sensitive
 end))
+require("todo-comments").setup({ keywords = { TODO = { alt = { "C++", "CHECK?" } } } })
+assert(vim.wait(1000, function()
+  return config.keywords["C++"] == "TODO"
+end))
+vim.fn.writefile({ "C++: first", "CHECK?: second", "CHECK: ignore" }, file)
+local filter = { "C++", "CHECK?" }
+items = results({ cwd = dir, keywords = filter })
+assert(#items == 2 and items[1].tag == "TODO" and items[2].message == "second")
+assert(vim.deep_equal(filter, { "C++", "CHECK?" }))
 assert(vim.deep_equal(config.options.search.args, original_args))
 vim.fn.delete(dir, "rf")

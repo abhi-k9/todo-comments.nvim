@@ -25,26 +25,25 @@ local function todo(opts)
     ret.display = function(entry)
       local display = string.format("%s:%s:%s ", entry.filename, entry.lnum, entry.col)
       local text = entry.text
-      local start, finish, kw = Highlight.match(text)
+      local start, finish, kw = Highlight.search_match(text, entry.col)
 
       local hl = {}
 
       if start then
-        kw = Config.keywords[kw] or kw
         local icon = Config.options.keywords[kw].icon or " "
         display = icon .. " " .. display
         table.insert(hl, { { 0, #icon + 1 }, "TodoFg" .. kw })
         text = vim.trim(text:sub(start))
 
         -- Telescope measures spans in bytes from the start of the rendered row, including the icon.
-        table.insert(hl, {
-          { #display, #display + finish - start + 2 },
-          "TodoBg" .. kw,
-        })
-        table.insert(hl, {
-          { #display + finish - start + 1, #display + finish + 1 + #text },
-          "TodoFg" .. kw,
-        })
+        local width = finish - start
+        local keyword_end = #display + 1 + width
+        local text_end = #display + 1 + #text
+        local padding = text:sub(width + 1, width + 1) == ":" and 1 or 0
+        table.insert(hl, { { #display, keyword_end + padding }, "TodoBg" .. kw })
+        if keyword_end < text_end then
+          table.insert(hl, { { keyword_end, text_end }, "TodoFg" .. kw })
+        end
         display = display .. " " .. text
       end
 

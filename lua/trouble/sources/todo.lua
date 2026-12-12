@@ -41,7 +41,7 @@ function M.get(cb)
       items[#items + 1] = Item.new({
         buf = vim.fn.bufadd(item.filename),
         pos = { row, col },
-        end_pos = { row, col + #item.tag },
+        end_pos = { row, item.end_col - 1 },
         text = item.text,
         filename = item.filename,
         item = item,

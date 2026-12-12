@@ -5,8 +5,8 @@ local Util = require("todo-comments.util")
 local M = {}
 
 --- Convert ripgrep's filename:line:column:text records into quickfix-compatible items.
---- Keep the 1-based location from grep. Reuse the buffer matcher for the displayed
---- text and canonical tag so lists and Trouble can apply the same keyword styles.
+--- Preserve the 1-based location from grep and the width of the original
+--- spelling, even when an alias maps to a shorter tag in Trouble.
 function M.process(lines, buf)
   local results = {}
   for _, line in ipairs(lines) do
@@ -21,13 +21,13 @@ function M.process(lines, buf)
         line = text,
       }
 
-      local start, finish, kw = Highlight.match(text)
+      local start, finish, tag = Highlight.search_match(text, item.col)
 
       if start then
-        kw = Config.keywords[kw] or kw
-        item.tag = kw
+        item.tag = tag
+        item.end_col = finish
         item.text = vim.trim(text:sub(start))
-        item.message = vim.trim(text:sub(finish + 1))
+        item.message = vim.trim(text:sub(finish):gsub("^%s*:", ""))
         table.insert(results, item)
       end
     end
@@ -105,11 +105,20 @@ function M.setloclist(opts)
   M.setlist(opts, true)
 end
 
+-- Quickfix is global. Each location list has its own window and request order.
+-- Weak values let callbacks be collected when a job fails to start.
+local pending = setmetatable({}, { __mode = "v" })
+
 function M.setlist(opts, use_loclist)
   opts = parse_opts(opts) or {}
   -- Location lists belong to the invoking window, which may close or lose focus during the search.
   local owner = vim.api.nvim_get_current_win()
-  M.search(function(results)
+  local destination = use_loclist and owner or 0
+  local function populate(results)
+    if pending[destination] ~= populate then
+      return
+    end
+    pending[destination] = nil
     if use_loclist then
       if not vim.api.nvim_win_is_valid(owner) then
         return
@@ -133,7 +142,9 @@ function M.setlist(opts, use_loclist)
     if list.winid ~= 0 then
       Highlight.attach(list.winid, true)
     end
-  end, opts)
+  end
+  pending[destination] = populate
+  M.search(populate, opts)
 end
 
 return M
