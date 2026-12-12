@@ -7,13 +7,15 @@ local M = {}
 --- Convert ripgrep's filename:line:column:text records into quickfix-compatible items.
 --- Keep the 1-based location from grep. Reuse the buffer matcher for the displayed
 --- text and canonical tag so lists and Trouble can apply the same keyword styles.
-function M.process(lines)
+function M.process(lines, buf)
   local results = {}
-  for _, line in pairs(lines) do
-    local file, row, col, text = line:match("^(.+):(%d+):(%d+):(.*)$")
+  for _, line in ipairs(lines) do
+    -- Stop at the first location, even if the comment itself contains e.g. a timestamp.
+    local file, row, col, text = line:match("^(.-):(%d+):(%d+):(.*)$")
     if file then
       local item = {
-        filename = file,
+        filename = not buf and file or nil,
+        bufnr = buf,
         lnum = tonumber(row),
         col = tonumber(col),
         line = text,
@@ -33,7 +35,7 @@ function M.process(lines)
   return results
 end
 
---- Run the search asynchronously and deliver parsed items on Neovim's main loop.
+--- Search files or a snapshot of the invoking buffer. Deliver results on Neovim's main loop.
 function M.search(cb, opts)
   opts = opts or {}
   if not Config.loaded then
@@ -48,23 +50,36 @@ function M.search(cb, opts)
     return
   end
 
-  -- Pass the directory as an absolute argument so results still resolve after a :cd.
-  local cwd = vim.fn.fnamemodify(opts.cwd or ".", ":p")
   local args = { command }
   vim.list_extend(args, Config.options.search.args)
-  vim.list_extend(args, { Config.search_regex(opts.keywords), cwd })
+  table.insert(args, Config.search_regex(opts.keywords))
+  local buf, stdin
+  if opts.current_buffer_only then
+    -- A single write avoids queuing two libuv requests per line for large buffers.
+    buf = vim.api.nvim_get_current_buf()
+    stdin = table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n") .. "\n"
+    table.insert(args, "-")
+  else
+    -- Resolve the directory before an asynchronous search can outlive a :cd.
+    table.insert(args, vim.fn.fnamemodify(opts.cwd or ".", ":p"))
+  end
 
   local function on_exit(result)
-    -- ripgrep can return partial matches alongside an error.
-    if result.code > 1 then
+    if buf and not vim.api.nvim_buf_is_valid(buf) then
+      return cb({})
+    end
+    -- ripgrep returns 1 for no matches and can return partial results on errors.
+    if result.signal ~= 0 then
+      Util.error(command .. " stopped by signal " .. result.signal)
+    elseif result.code > 1 then
       Util.error(command .. " failed with code " .. result.code .. "\n" .. vim.trim(result.stderr or ""))
     elseif result.code == 1 and opts.disable_not_found_warnings ~= true then
       Util.warn("no todos found")
     end
-    cb(M.process(vim.split(result.stdout or "", "\n", { plain = true, trimempty = true })))
+    cb(M.process(vim.split(result.stdout or "", "\n", { plain = true, trimempty = true }), buf))
   end
 
-  local ok, err = pcall(vim.system, args, { text = true }, vim.schedule_wrap(on_exit))
+  local ok, err = pcall(vim.system, args, { text = true, stdin = stdin }, vim.schedule_wrap(on_exit))
   if not ok then
     Util.error(tostring(err))
   end
@@ -78,6 +93,7 @@ local function parse_opts(opts)
   return {
     keywords = opts:match("keywords=(%S*)"),
     cwd = opts:match("cwd=(%S*)"),
+    current_buffer_only = opts:match("current_buffer_only=(%S*)") == "true",
   }
 end
 
@@ -102,7 +118,7 @@ function M.setlist(opts, use_loclist)
     else
       vim.fn.setqflist({}, " ", { title = "Todo", id = "$", items = results })
     end
-    if opts.open ~= false then
+    if opts.open ~= false and #results > 0 then
       if not use_loclist then
         vim.cmd([[copen]])
       elseif owner == vim.api.nvim_get_current_win() then

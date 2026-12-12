@@ -13,19 +13,18 @@ see the [contributor guide](CONTRIBUTING.md).
 - **highlight** your todo comments in different styles
 - recognize comments using Tree-sitter or Vim syntax
 - configurable **signs**
-- open todos in a **quickfix** list
+- search project files or the current buffer in a **quickfix** or **location** list
 - open todos in [Trouble](https://github.com/folke/trouble.nvim)
 - search todos with [Telescope](https://github.com/nvim-telescope/telescope.nvim) & [FzfLua](https://github.com/ibhagwan/fzf-lua)
 
 ## ⚡️ Requirements
 
 - Neovim 0.12.0 or newer (tested on 0.12 and 0.13)
-- a [patched font](https://www.nerdfonts.com/) for the icons, or change them to simple ASCII characters
-- optional:
-  + [ripgrep](https://github.com/BurntSushi/ripgrep) for project searches
-  + [Trouble](https://github.com/folke/trouble.nvim)
-  + [Telescope](https://github.com/nvim-telescope/telescope.nvim)
-  + [FzfLua](https://github.com/ibhagwan/fzf-lua)
+- [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) for the default list and project searches
+- A [Nerd Font](https://www.nerdfonts.com/) for the default icons, or configure ASCII icons
+
+Highlighting and jumps work with Neovim alone. The plugin runs searches with `vim.system()`.
+Optional pickers have their own installation requirements. For example, Telescope uses Plenary.
 
 ## 📦 Installation
 
@@ -73,6 +72,7 @@ Todo comes with the following defaults:
   -- * keyword: highlights of the keyword
   -- * after: highlights after the keyword (todo text)
   highlight = {
+    enable = true, -- highlight text independently of signs
     multiline = true, -- enable multiline todo comments
     multiline_pattern = "^.", -- lua pattern to match the next multiline from the start of the matched keyword
     multiline_context = 10, -- extra lines that will be re-evaluated when changing a line
@@ -82,7 +82,9 @@ Todo comes with the following defaults:
     -- pattern can be a string, or a table of regexes that will be checked
     pattern = [[.*<(KEYWORDS)\s*:]], -- pattern or table of patterns, used for highlighting (vim regex)
     -- pattern = { [[.*<(KEYWORDS)\s*:]], [[.*\@(KEYWORDS)\s*]] }, -- pattern used for highlighting (vim regex)
+    case_sensitive = true, -- match keyword case in buffers, jumps and project searches
     comments_only = true, -- use Tree-sitter or Vim syntax to recognize comments
+    comments_only_ft_override = {}, -- e.g. { markdown = false } to include headings and prose
     max_line_len = 400, -- ignore lines longer than this
     exclude = {}, -- list of file types to exclude highlighting
     throttle = 200, -- milliseconds between redraws
@@ -98,6 +100,7 @@ Todo comes with the following defaults:
     test = { "Identifier", "#FF00FF" },
   },
   search = {
+    wrap = false, -- let jumps continue from the opposite end of the buffer
     command = "rg",
     args = {
       "--color=never",
@@ -116,7 +119,8 @@ Todo comes with the following defaults:
 
 ### Jumping
 
-Two methods are available to jump to the next/previous todo comment.
+Jumps stop at the beginning or end of the buffer by default. Set `search.wrap = true` to
+continue from the opposite end. Pass `wrap` to either jump function to override it for one mapping.
 
 ```lua
 vim.keymap.set("n", "]t", function()
@@ -129,9 +133,8 @@ end, { desc = "Previous todo comment" })
 
 -- Jump to a specific keyword or alias.
 vim.keymap.set("n", "]w", function()
-  require("todo-comments").jump_next({ keywords = { "WARN", "WARNING" } })
+  require("todo-comments").jump_next({ keywords = { "WARN", "WARNING" }, wrap = true })
 end, { desc = "Next warning comment" })
-
 ```
 
 ## 🚀 Usage
@@ -142,17 +145,29 @@ end, { desc = "Next warning comment" })
 - FIX: this should be fixed
 - HACK: weird code warning
 
+### Matching and highlighting
+
 With `highlight.comments_only = true`, highlighting and jumps use the active Tree-sitter
 highlighter or Vim syntax to identify comments. Project searches use a text pattern and may also find
 keywords in strings and documentation.
 
-`:TodoQuickFix`, `:TodoLocList`, `:TodoFzfLua`, and `:TodoTelescope` accept a search directory
-(`cwd`) and a comma-separated list of case-sensitive keywords (`keywords`). List aliases explicitly
-to include them. For example, this search includes both `FIX:` and `FIXME:`.
+To include Markdown prose and recognize mixed-case keywords such as `FixMe:`, use the following settings.
+The case option applies to highlighting, jumps, keyword filters and ripgrep searches.
 
-```vim
-:TodoFzfLua cwd=~/projects/foobar keywords=FIX,FIXME
+```lua
+require("todo-comments").setup({
+  highlight = {
+    comments_only_ft_override = { markdown = false },
+    case_sensitive = false,
+  },
+})
 ```
+
+Set `highlight.enable = false` for signs alone. Set `signs = false` too for search and jumps
+without automatic buffer scanning. Individual keywords can still opt into signs with `signs = true`.
+
+Closed folds render the header. Opening a fold highlights newly visible comments after the
+configured `highlight.throttle` delay.
 
 To match keywords without a colon, configure both patterns. Highlighting and jumps use Vim
 regular expressions. Project search uses ripgrep syntax.
@@ -162,6 +177,25 @@ require("todo-comments").setup({
   highlight = { pattern = [[.*<(KEYWORDS)>]] },
   search = { pattern = [[\b(KEYWORDS)\b]] },
 })
+```
+
+### Search options
+
+`:TodoQuickFix`, `:TodoLocList`, `:TodoFzfLua`, and `:TodoTelescope` accept a search directory
+(`cwd`) and a comma-separated list of keywords (`keywords`). Matching is case-sensitive by default.
+List aliases explicitly to include them. For example, this search includes both `FIX:` and `FIXME:`.
+
+```vim
+:TodoFzfLua cwd=~/projects/foobar keywords=FIX,FIXME
+```
+
+`:TodoQuickFix` and `:TodoLocList` also accept `current_buffer_only=true`. This searches a snapshot
+of the invoking buffer, including unsaved edits and unnamed buffers. It takes precedence over `cwd`
+and sends the text to ripgrep on standard input. An empty search leaves the list window closed.
+
+```vim
+:TodoQuickFix current_buffer_only=true
+:TodoLocList current_buffer_only=true keywords=TODO,FIXME
 ```
 
 ### 🔎 `:TodoQuickFix`

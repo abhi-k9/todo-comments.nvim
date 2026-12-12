@@ -23,7 +23,7 @@ local function todo(_win, _buf, cb, opts)
         },
       }
 
-      table.insert(ret, util.process_item(pitem, vim.fn.bufnr(item.filename, true)))
+      table.insert(ret, util.process_item(pitem, item.bufnr or vim.fn.bufnr(item.filename, true)))
     end
     if #ret == 0 then
       util.warn("no todos found")

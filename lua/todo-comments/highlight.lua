@@ -4,7 +4,9 @@ local M = {}
 M.enabled = false
 -- Buffer callbacks live until detach. The redraw cache only lives while enabled.
 M.bufs = {} ---@type table<number, boolean>
----@type table<number, {valid: table<number, boolean>}>
+-- A valid row stores its active multiline match, or true if it has no continuation.
+---@alias TodoMatch {kw: string, start: integer}
+---@type table<number, {valid: table<number, true|TodoMatch>}>
 M.state = {}
 
 -- A parser can outlive a stop/start cycle. Register its callbacks only once.
@@ -25,15 +27,29 @@ function M.match(str, patterns)
     patterns = { patterns }
   end
 
+  local flags = Config.options.highlight.case_sensitive and [[\v\C]] or [[\v\c]]
   for _, pattern in pairs(patterns) do
-    local m = vim.fn.matchlist(str, [[\v\C]] .. pattern)
+    local m = vim.fn.matchlist(str, flags .. pattern)
     if #m > 1 and m[2] then
       local match = m[2]
       local kw = m[3] ~= "" and m[3] or m[2]
       local start = str:find(match, 1, true)
-      return start, start + #match, kw
+      return start, start + #match, Config.spelling(kw)
     end
   end
+end
+
+--- Resolve once per scan. List windows contain search results without source syntax.
+function M.comments_only(buf)
+  if M.is_quickfix(buf) then
+    return false
+  end
+  local hl = Config.options.highlight
+  local override = hl.comments_only_ft_override[vim.bo[buf].filetype]
+  if override ~= nil then
+    return override
+  end
+  return hl.comments_only
 end
 
 --- Check a zero-based byte position using Tree-sitter or Vim syntax.
@@ -93,12 +109,13 @@ function M.invalidate(buf, first, last)
   if not state then
     return
   end
-  if first == 0 and last == -1 then
+  local count = vim.api.nvim_buf_line_count(buf)
+  if first == 0 and (last == -1 or last >= count - 1) then
     state.valid = {}
   else
     -- Changing a keyword can also change which surrounding lines count as continuations.
     first = math.max(first - Config.options.highlight.multiline_context, 0)
-    last = math.min(last + Config.options.highlight.multiline_context, vim.api.nvim_buf_line_count(buf))
+    last = math.min(last + Config.options.highlight.multiline_context, count - 1)
     for i = first, last do
       state.valid[i] = nil
     end
@@ -118,15 +135,18 @@ function M._update()
     if vim.api.nvim_buf_is_valid(buf) then
       -- Two windows can show overlapping parts of one buffer. Collect each visible dirty row once.
       local todo = {} ---@type table<number, boolean>
-      local wins = vim.fn.win_findbuf(buf)
-      for _, win in pairs(wins) do
-        local first = vim.fn.line("w0", win) - 1
-        local last = vim.fn.line("w$", win) - 1
-        for i = first, last do
-          if not state.valid[i] then
-            todo[i] = true
+      for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+        -- Folds are window-local. Keep the header and jump to the first row after the fold.
+        vim.api.nvim_win_call(win, function()
+          local row = vim.fn.line("w0") - 1
+          local limit = vim.fn.line("w$")
+          while row < limit do
+            if not state.valid[row] then
+              todo[row] = true
+            end
+            row = math.max(row + 1, vim.fn.foldclosedend(row + 1))
           end
-        end
+        end)
       end
 
       -- Paint adjacent rows together so multiline matching can carry across the range.
@@ -140,9 +160,6 @@ function M._update()
         end
         local last = dirty[i]
         M.highlight(buf, first, last)
-        for j = first, last do
-          state.valid[j] = true
-        end
         i = i + 1
       end
     else
@@ -160,16 +177,23 @@ function M.highlight(buf, first, last)
   vim.api.nvim_buf_clear_namespace(buf, Config.ns, first, last + 1)
 
   -- Signs live outside the extmark namespace and use 1-based line numbers.
-  for _, sign in pairs(vim.fn.sign_getplaced(buf, { group = "todo-signs" })[1].signs) do
-    if sign.lnum - 1 >= first and sign.lnum - 1 <= last then
-      vim.fn.sign_unplace("todo-signs", { buffer = buf, id = sign.id })
+  if Config.has_signs then
+    for _, sign in pairs(vim.fn.sign_getplaced(buf, { group = "todo-signs" })[1].signs) do
+      if sign.lnum - 1 >= first and sign.lnum - 1 <= last then
+        vim.fn.sign_unplace("todo-signs", { buffer = buf, id = sign.id })
+      end
     end
   end
 
+  local hl = Config.options.highlight
+  local comments_only = M.comments_only(buf)
+  local tick = vim.api.nvim_buf_get_changedtick(buf)
   local lines = vim.api.nvim_buf_get_lines(buf, first, last + 1, false)
 
-  ---@type {kw: string, start:integer}?
-  local last_match
+  -- Unfolding or scrolling can reveal a continuation after an already painted header.
+  local valid = M.state[buf] and M.state[buf].valid
+  local previous = valid and valid[first - 1]
+  local last_match = type(previous) == "table" and previous or nil
 
   for l, line in ipairs(lines) do
     local ok, start, finish, kw = pcall(M.match, line)
@@ -177,14 +201,9 @@ function M.highlight(buf, first, last)
 
     if ok and start then
       ---@cast kw string
-      -- Quickfix and location lists display search output without the source buffer's syntax.
-      if
-        Config.options.highlight.comments_only
-        and not M.is_quickfix(buf)
-        and not M.is_comment(buf, lnum, start - 1)
-      then
+      if comments_only and not M.is_comment(buf, lnum, start - 1) then
         kw = nil
-      else
+      elseif hl.enable and hl.multiline then
         last_match = { kw = kw, start = start }
       end
     end
@@ -192,11 +211,8 @@ function M.highlight(buf, first, last)
     local is_multiline = false
 
     -- A continuation inherits the previous keyword's text style at the same byte column.
-    if not kw and last_match and Config.options.highlight.multiline then
-      if
-        M.is_comment(buf, lnum, last_match.start - 1)
-        and line:find(Config.options.highlight.multiline_pattern, last_match.start)
-      then
+    if not kw and last_match then
+      if M.is_comment(buf, lnum, last_match.start - 1) and line:find(hl.multiline_pattern, last_match.start) then
         kw = last_match.kw
         start = last_match.start
         finish = start
@@ -210,8 +226,12 @@ function M.highlight(buf, first, last)
       kw = Config.keywords[kw] or kw
     end
 
+    -- An intervening edit invalidates the snapshot. The edit callback schedules
+    -- a fresh pass, so leave the remaining rows dirty instead of painting stale offsets.
+    if start and tick ~= vim.api.nvim_buf_get_changedtick(buf) then
+      return
+    end
     local opts = Config.options.keywords[kw]
-
     if opts then
       -- Extmark columns are zero-based byte offsets with an exclusive end.
       start = start - 1
@@ -220,9 +240,7 @@ function M.highlight(buf, first, last)
       local hl_fg = "TodoFg" .. kw
       local hl_bg = "TodoBg" .. kw
 
-      local hl = Config.options.highlight
-
-      if not is_multiline then
+      if hl.enable and not is_multiline then
         if hl.before == "fg" then
           add_highlight(buf, Config.ns, hl_fg, lnum, 0, start)
         elseif hl.before == "bg" then
@@ -241,28 +259,25 @@ function M.highlight(buf, first, last)
         end
       end
 
-      if hl.after == "fg" then
+      if hl.enable and hl.after == "fg" then
         add_highlight(buf, Config.ns, hl_fg, lnum, finish, #line)
-      elseif hl.after == "bg" then
+      elseif hl.enable and hl.after == "bg" then
         add_highlight(buf, Config.ns, hl_bg, lnum, finish, #line)
       end
 
-      if not is_multiline then
-        -- Only the first line of a multiline comment gets a sign.
-        local show_sign = Config.options.signs
-        if opts.signs ~= nil then
-          show_sign = opts.signs
-        end
-        if show_sign then
-          vim.fn.sign_place(
-            0,
-            "todo-signs",
-            "todo-sign-" .. kw,
-            buf,
-            { lnum = lnum + 1, priority = Config.options.sign_priority }
-          )
-        end
+      -- Only the first line of a multiline comment gets a sign.
+      if not is_multiline and Config.show_sign(opts) then
+        vim.fn.sign_place(
+          0,
+          "todo-signs",
+          "todo-sign-" .. kw,
+          buf,
+          { lnum = lnum + 1, priority = Config.options.sign_priority }
+        )
       end
+    end
+    if valid then
+      valid[lnum] = last_match or true
     end
   end
 end
@@ -320,11 +335,16 @@ function M.attach(win, force)
       on_reload = function()
         M.invalidate(buf, 0, -1)
       end,
-      on_lines = function(_event, _buf, _tick, first, _last, last_new)
+      on_lines = function(_event, _buf, _tick, first, last, last_new)
         if M.state[buf] and not M.is_valid_buf(buf) then
           M.state[buf] = nil
         end
-        M.invalidate(buf, first, last_new)
+        if last ~= last_new then
+          -- Extmarks follow inserted and deleted lines, but row-indexed cache entries do not.
+          M.invalidate(buf, 0, -1)
+        else
+          M.invalidate(buf, first, last_new)
+        end
       end,
       on_detach = function()
         M.state[buf] = nil
@@ -356,6 +376,7 @@ end
 
 function M.stop()
   M.enabled = false
+  vim.api.nvim_set_decoration_provider(Config.ns, {})
   pcall(vim.api.nvim_del_augroup_by_name, "Todo")
   if M.timer then
     M.timer:close()
@@ -377,26 +398,47 @@ function M.start()
   if M.enabled then
     M.stop()
   end
-  M.timer = assert(vim.uv.new_timer())
-  M.enabled = true
   local group = vim.api.nvim_create_augroup("Todo", { clear = true })
-  vim.api.nvim_create_autocmd({ "BufWinEnter", "WinNew" }, {
-    group = group,
-    callback = function()
-      M.attach()
-    end,
-  })
-  vim.api.nvim_create_autocmd("WinScrolled", {
-    group = group,
-    callback = M.update,
-  })
   vim.api.nvim_create_autocmd("ColorScheme", {
     group = group,
     callback = function()
       vim.defer_fn(Config.colors, 10)
     end,
   })
-
+  -- Search and jump users can opt out of all buffer, parser and redraw work.
+  if not Config.options.highlight.enable and not Config.has_signs then
+    return
+  end
+  M.timer = assert(vim.uv.new_timer())
+  M.enabled = true
+  vim.api.nvim_create_autocmd("FileType", {
+    group = group,
+    callback = function(ev)
+      M.invalidate(ev.buf, 0, -1)
+    end,
+  })
+  vim.api.nvim_create_autocmd({ "BufWinEnter", "WinNew" }, {
+    group = group,
+    callback = function()
+      M.attach()
+    end,
+  })
+  -- Opening a fold can reveal rows without firing WinScrolled. Only schedule work
+  -- here, since clearing extmarks during a redraw callback is forbidden.
+  vim.api.nvim_set_decoration_provider(Config.ns, {
+    on_win = function(_, _, buf)
+      return M.state[buf] ~= nil and not M.timer:is_active()
+    end,
+    on_range = function(_, _, buf, first, _, last, end_col)
+      local valid = M.state[buf].valid
+      for row = first, last - (end_col == 0 and 1 or 0) do
+        if not valid[row] then
+          M.update()
+          return false
+        end
+      end
+    end,
+  })
   -- Windows already open at setup time will have missed BufWinEnter.
   for _, win in pairs(vim.api.nvim_list_wins()) do
     M.attach(win)

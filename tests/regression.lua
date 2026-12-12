@@ -81,26 +81,12 @@ assert(picker_opts.search == [[\b(FIXME|TODO):]])
 require("todo-comments.fzf").todo({ keywords = { "WARN" } })
 assert(picker_opts.search == [[\b(WARN):]])
 
-local search = require("todo-comments.search")
--- Exercise the native asynchronous job without a plugin manager or picker.
 if vim.fn.executable("rg") == 1 then
-  local dir = vim.fn.tempname() .. " with spaces"
-  local file = dir .. "/example.lua"
-  assert(vim.fn.mkdir(dir) == 1)
-  assert(vim.fn.writefile({ "-- FIXME: first", "-- TODO: second" }, file) == 0)
-  local results
-  search.search(function(items)
-    results = items
-  end, { cwd = dir, keywords = "FIXME" })
-  local done = vim.wait(2000, function()
-    return results ~= nil
-  end)
-  vim.fn.delete(file)
-  vim.fn.delete(dir, "d")
-  assert(done and #results == 1 and results[1].tag == "FIX" and results[1].message == "first")
+  dofile("tests/search.lua")
 end
 
 -- The search callback may arrive after the user has switched windows.
+local search = require("todo-comments.search")
 local deliver
 search.search = function(cb)
   deliver = cb
@@ -111,14 +97,134 @@ vim.cmd("vnew")
 deliver({ { bufnr = buf, lnum = 3, col = 1, text = "TODO" } })
 assert(#vim.fn.getloclist(owner) == 1 and #vim.fn.getloclist(0) == 0)
 
--- A reset must retire pending redraws and leave similarly named plugins loaded.
+-- A closed fold should cost one row. Opening it in another split must paint newly
+-- exposed comments even when the cursor and the window's top line stay put.
+todo.disable()
+local folded = api.nvim_get_current_buf()
+local lines = {}
+for i = 1, 1000 do
+  lines[i] = "ordinary text"
+end
+lines[2], lines[3] = "TODO: header", "  continuation"
+lines[4], lines[1000] = "TODO: hidden", "TODO: after"
+api.nvim_buf_set_lines(folded, 0, -1, false, lines)
+vim.cmd("syntax match Comment /^TODO.*/")
+vim.cmd("syntax match Comment /^  continuation/")
+vim.cmd("2,999fold")
+vim.cmd("normal! gg")
+vim.cmd("redraw!")
+todo.enable()
+highlight._update()
+local valid = highlight.state[folded].valid
+assert(valid[0] and valid[1] and valid[999] and vim.tbl_count(valid) == 3)
+vim.cmd("split")
+vim.cmd("redraw!")
+vim.wait(30)
+vim.cmd("2foldopen")
+vim.cmd("redraw")
+vim.cmd("wincmd p")
+assert(vim.fn.foldclosed(3) == 2)
+assert(
+  vim.wait(1000, function()
+    return #api.nvim_buf_get_extmarks(folded, config.ns, { 3, 0 }, { 3, -1 }, {}) > 0
+  end),
+  "unfolding did not highlight the newly visible comment"
+)
+assert(not valid[500])
+assert(#api.nvim_buf_get_extmarks(folded, config.ns, { 2, 0 }, { 2, -1 }, {}) > 0, "missing continuation")
+
+-- Shorten a row after reading the snapshot but before painting its first extmark.
+vim.cmd("syntax match Comment /^T$/")
+local match = highlight.match
+highlight.match = function(line)
+  highlight.match = match
+  api.nvim_buf_set_lines(folded, 1, 2, false, { "T" })
+  return match(line)
+end
+highlight.highlight(folded, 1, 1)
+assert(not valid[1])
+assert(vim.wait(1000, function()
+  return valid[1]
+end))
+assert(#api.nvim_buf_get_extmarks(folded, config.ns, { 1, 0 }, { 1, -1 }, {}) == 0)
+
+-- Text and signs can be disabled independently. A per-keyword sign can still
+-- opt in, and a filetype override applies to both rendering and jumps.
+vim.cmd("new")
+local note = api.nvim_get_current_buf()
+api.nvim_buf_set_lines(note, 0, -1, false, { "Header", "TODO: in prose", "NOTE: no sign" })
+vim.bo[note].filetype = "markdown"
+todo.setup({
+  signs = false,
+  keywords = { TODO = { signs = true } },
+  highlight = { enable = false, comments_only_ft_override = { markdown = false } },
+})
+local function signs()
+  return vim.fn.sign_getplaced(note, { group = "todo-signs" })[1].signs
+end
+assert(vim.wait(1000, function()
+  return #signs() == 1
+end))
+assert(signs()[1].lnum == 2 and #api.nvim_buf_get_extmarks(note, config.ns, 0, -1, {}) == 0)
+vim.bo[note].filetype = "text"
+assert(vim.wait(1000, function()
+  return #signs() == 0
+end))
+todo.setup({ keywords = { TODO = { signs = false } } })
+assert(vim.wait(1000, function()
+  return not highlight.enabled
+end))
+vim.bo[note].filetype = "markdown"
+api.nvim_win_set_cursor(0, { 1, 0 })
+todo.jump_next()
+assert(api.nvim_win_get_cursor(0)[1] == 2 and next(highlight.state) == nil)
+
+-- Wrap across batch boundaries, using the configured spelling of an alias.
+assert(highlight.match("fIxMe: default") == nil)
+todo.setup({ highlight = { case_sensitive = false }, search = { wrap = true } })
+assert(vim.wait(1000, function()
+  return config.options.search.wrap
+end))
+local long = {}
+for i = 1, 300 do
+  long[i] = ""
+end
+long[1], long[129], long[300] = "fIxMe: first", "FIX: canonical", "  fixme: last"
+api.nvim_buf_set_lines(note, 0, -1, false, long)
+local filter = { keywords = { "fixMe" } }
+api.nvim_win_set_cursor(0, { 1, 0 })
+todo.jump_next(filter)
+assert(vim.deep_equal(api.nvim_win_get_cursor(0), { 300, 2 }))
+todo.jump_next(filter)
+assert(api.nvim_win_get_cursor(0)[1] == 1)
+todo.jump_prev(filter)
+assert(api.nvim_win_get_cursor(0)[1] == 300)
+todo.jump_prev(filter)
+assert(api.nvim_win_get_cursor(0)[1] == 1)
+assert(vim.deep_equal(filter, { keywords = { "fixMe" } }))
+local warn = util.warn
+local warned = false
+util.warn = function()
+  warned = true
+end
+todo.jump_prev({ wrap = false })
+assert(warned and api.nvim_win_get_cursor(0)[1] == 1)
+util.warn = warn
+vim.cmd("TodoFzfLua keywords=FIXME")
+assert(picker_opts.search == [[(?i)\b(FIXME):]])
+
+-- Reset only this plugin, leaving unrelated modules and their state alone.
 local other = {}
+package.loaded["todo-comments-extra"] = other
 package.loaded["todo-other"] = other
 todo.reset()
 local fresh = require("todo-comments.config")
 assert(vim.wait(1000, function()
   return fresh.loaded
 end))
-assert(fresh ~= config and not highlight.enabled and package.loaded["todo-other"] == other)
+assert(fresh ~= config and fresh.options.highlight.throttle == 200)
+assert(not highlight.enabled and highlight.timer == nil)
+assert(package.loaded["todo-comments-extra"] == other and package.loaded["todo-other"] == other)
+package.loaded["todo-comments-extra"] = nil
 package.loaded["todo-other"] = nil
 assert(vim.v.errmsg == "", vim.v.errmsg)

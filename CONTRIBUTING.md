@@ -26,8 +26,9 @@ Run the suite on both 0.12 and 0.13 when changing Neovim API calls.
 
 The runner exits silently on success and prints the failed assertion on error.
 To select a particular binary, run `NVIM=/path/to/nvim ./scripts/test`.
-The suite exercises real buffers, windows, extmarks and syntax highlighting.
-It stubs the fzf-lua picker and runs an additional project search when `rg` is on your path.
+The suite exercises real buffers, folds, split windows, extmarks and syntax highlighting.
+It stubs the fzf-lua picker and simulates a delayed list callback. With `rg` on your path it also
+runs [search integration tests](tests/search.lua) for project files and unsaved buffers.
 For changes to an integration, also try the affected command with that plugin installed.
 For an end-to-end search, put `rg` on your path and run `:TodoQuickFix` or `:TodoLocList` in the clean session above.
 
@@ -36,9 +37,9 @@ For an end-to-end search, put `rg` on your path and run `:TodoQuickFix` or `:Tod
 | When working on… | Start here |
 | --- | --- |
 | Setup, defaults or aliases | [init.lua](lua/todo-comments/init.lua) exposes the public API. [config.lua](lua/todo-comments/config.lua) maps aliases to keywords and builds patterns, colors and signs. |
-| Buffer highlighting | [highlight.lua](lua/todo-comments/highlight.lua) watches buffers and parsers. Edits invalidate cached rows. A throttled redraw paints the visible dirty ranges. |
-| Cursor navigation | [jump.lua](lua/todo-comments/jump.lua) reuses the buffer matcher and comment detection. Its keyword filter receives the spelling found in the text. |
-| Project search and lists | [plugin/todo.lua](plugin/todo.lua) registers Ex commands. [search.lua](lua/todo-comments/search.lua) runs the search job, parses matches and delivers them to quickfix, a location list or Trouble. |
+| Buffer highlighting | [highlight.lua](lua/todo-comments/highlight.lua) watches buffers and parsers. Edits invalidate cached rows. A decoration provider schedules a throttled redraw for newly visible rows. Each window can have different closed folds. |
+| Cursor navigation | [jump.lua](lua/todo-comments/jump.lua) reuses the buffer matcher and comment detection. It reads rows in batches and wraps at most once. Filters distinguish aliases from their canonical keyword. |
+| Project search and lists | [plugin/todo.lua](plugin/todo.lua) registers Ex commands. [search.lua](lua/todo-comments/search.lua) runs the search with `vim.system()`, parses matches and delivers them to quickfix, a location list or Trouble. |
 | Picker results | [fzf-lua](lua/todo-comments/fzf.lua), [Snacks](lua/todo-comments/snacks.lua) and [Telescope](lua/telescope/_extensions/todo-comments.lua) pass a search pattern to their pickers. Trouble consumes parsed results through its [v2 provider](lua/trouble/providers/todo.lua) or [v3 source](lua/trouble/sources/todo.lua). |
 | Color contrast | [util.lua](lua/todo-comments/util.lua) reads highlight groups and chooses a readable foreground for each keyword background. |
 | A regression | [tests/regression.lua](tests/regression.lua) sets up the plugin in a headless session. Add an assertion near the case that exercises the same behavior. |
@@ -46,7 +47,8 @@ For an end-to-end search, put `rg` on your path and run `:TodoQuickFix` or `:Tod
 ## Matching and positions
 
 - Buffer highlights and jumps use Vim regular expressions and can check the syntax at a match.
-  Project searches use a ripgrep expression over files on disk. When changing what counts as a keyword,
-  check both patterns in `config.lua`.
+  List searches use a ripgrep expression over files on disk or a buffer snapshot passed on stdin.
+  Buffer results use the original buffer number so a window switch cannot redirect the match.
+  When changing what counts as a keyword, check both patterns in `config.lua`.
 - `Highlight.match` returns 1-based byte offsets with an exclusive end. Extmarks take zero-based rows and
   byte columns. Ripgrep reports 1-based lines and columns. Convert at the call into each consumer.

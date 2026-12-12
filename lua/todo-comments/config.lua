@@ -46,6 +46,7 @@ local defaults = {
   -- * keyword: highlights of the keyword
   -- * after: highlights after the keyword (todo text)
   highlight = {
+    enable = true, -- highlight text independently of signs
     multiline = true, -- enable multiline todo comments
     multiline_pattern = "^.", -- lua pattern to match the next multiline from the start of the matched keyword
     multiline_context = 10, -- extra lines that will be re-evaluated when changing a line
@@ -55,7 +56,9 @@ local defaults = {
     -- pattern can be a string, or a table of regexes that will be checked
     pattern = [[.*<(KEYWORDS)\s*:]], -- pattern or table of patterns, used for highlighting (vim regex)
     -- pattern = { [[.*<(KEYWORDS)\s*:]], [[.*\@(KEYWORDS)\s*]] }, -- pattern used for highlighting (vim regex)
+    case_sensitive = true, -- match keyword case in buffers, jumps and project searches
     comments_only = true, -- use Tree-sitter or Vim syntax to recognize comments
+    comments_only_ft_override = {}, -- e.g. { markdown = false } to include headings and prose
     max_line_len = 400, -- ignore lines longer than this
     exclude = {}, -- list of file types to exclude highlighting
     throttle = 200, -- milliseconds between redraws
@@ -71,6 +74,7 @@ local defaults = {
     test = { "Identifier", "#FF00FF" },
   },
   search = {
+    wrap = false, -- let jumps continue from the opposite end of the buffer
     command = "rg",
     args = {
       "--color=never",
@@ -85,6 +89,16 @@ local defaults = {
     -- pattern = [[\b(KEYWORDS)\b]], -- match without the extra colon. You'll likely get false positives
   },
 }
+
+local spellings = {}
+
+-- Prefer an exact spelling when two configured keywords differ only in case.
+function M.spelling(kw)
+  if M.options.highlight.case_sensitive or M.keywords[kw] then
+    return kw
+  end
+  return spellings[vim.fn.tolower(kw)] or kw
+end
 
 local function tags(keywords)
   local kws = keywords or vim.tbl_keys(M.keywords)
@@ -102,13 +116,14 @@ function M.search_regex(keywords)
   end
   if keywords then
     keywords = vim.tbl_filter(function(kw)
-      return M.keywords[kw] ~= nil
+      return M.keywords[M.spelling(kw)] ~= nil
     end, keywords)
     if #keywords == 0 then
       return [[\b\B]] -- No position can meet both boundary conditions.
     end
   end
-  return (M.options.search.pattern:gsub("KEYWORDS", tags(keywords)))
+  local pattern = M.options.search.pattern:gsub("KEYWORDS", tags(keywords))
+  return M.options.highlight.case_sensitive and pattern or "(?i)" .. pattern
 end
 
 local function setup(options)
@@ -125,6 +140,13 @@ local function setup(options)
     M.keywords[kw] = kw
     for _, alt in pairs(opts.alt or {}) do
       M.keywords[alt] = kw
+    end
+  end
+
+  spellings = {}
+  if not M.options.highlight.case_sensitive then
+    for _, kw in ipairs(vim.fn.sort(vim.tbl_keys(M.keywords))) do
+      spellings[vim.fn.tolower(kw)] = kw
     end
   end
 
@@ -160,8 +182,17 @@ function M.setup(options)
   end
 end
 
+function M.show_sign(opts)
+  if opts.signs ~= nil then
+    return opts.signs
+  end
+  return M.options.signs
+end
+
 function M.signs()
+  M.has_signs = false
   for kw, opts in pairs(M.options.keywords) do
+    M.has_signs = M.has_signs or M.show_sign(opts)
     vim.fn.sign_define("todo-sign-" .. kw, {
       text = opts.icon,
       texthl = "TodoSign" .. kw,
