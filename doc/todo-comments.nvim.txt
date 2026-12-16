@@ -122,6 +122,7 @@ Todo comes with the following defaults:
       search = {
         wrap = false, -- let jumps continue from the opposite end of the buffer
         command = "rg",
+        -- ripgrep = true, -- override automatic detection for a compatible wrapper
         args = {
           "--color=never",
           "--no-heading",
@@ -285,6 +286,27 @@ searching. Cancelled searches leave the list alone and produce no warnings.
     :TodoQuickFix current_buffer_only=true
     :TodoLocList current_buffer_only=true keywords=TODO,FIXME
 <
+
+
+FILENAMES AND CUSTOM COMMANDS ~
+
+With ripgrep, quickfix, location lists and Trouble preserve literal filenames,
+including `a:12:34:b.lua` and embedded newlines on POSIX. Telescope shows line
+breaks and tabs as `\n` and `\t` in the label. Selecting the entry opens the
+original file. The fzf-lua and Snacks integrations use their own grep backends.
+
+The plugin recognizes `rg` and `rg.exe` by executable name, including absolute
+paths. Keep the default output flags when adding search filters such as
+`--hidden` or `--glob`. The plugin adds `--null` for list and Trouble searches
+and `--json` for Telescope. Avoid flags that replace the output format,
+suppress filenames or change line and column fields.
+
+Other commands receive your configured arguments unchanged, followed by the
+pattern and search path (or `-` for a buffer). They should emit one
+`filename:line:column:text` record per line, with one-based byte columns. This
+legacy format cannot distinguish a newline or `:number:number:` inside a
+filename. Set `search.ripgrep = true` for a wrapper that supports both ripgrep
+formats. Set it to `false` to force the legacy format.
 
 
 :TODOQUICKFIX ~

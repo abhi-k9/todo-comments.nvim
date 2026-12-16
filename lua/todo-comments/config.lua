@@ -78,6 +78,7 @@ local defaults = {
   search = {
     wrap = false, -- let jumps continue from the opposite end of the buffer
     command = "rg",
+    -- ripgrep = true, -- override automatic detection for a compatible wrapper
     args = {
       "--color=never",
       "--no-heading",
@@ -93,6 +94,17 @@ local defaults = {
 }
 
 local spellings = {}
+
+-- Keep the vimgrep contract for other tools, including their exact arguments.
+-- A full path to rg (or rg.exe) should work the same as the default command.
+function M.is_ripgrep()
+  local search = M.options.search
+  if search.ripgrep ~= nil then
+    return search.ripgrep
+  end
+  local name = search.command:match("[^/\\]+$")
+  return name == "rg" or (name and name:lower() == "rg.exe")
+end
 
 -- Prefer an exact spelling when two configured keywords differ only in case.
 function M.spelling(kw)

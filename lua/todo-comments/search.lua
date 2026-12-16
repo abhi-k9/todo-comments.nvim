@@ -4,33 +4,62 @@ local Util = require("todo-comments.util")
 
 local M = {}
 
---- Convert ripgrep's filename:line:column:text records into quickfix-compatible items.
---- Preserve the 1-based location from grep and the width of the original
---- spelling, even when an alias maps to a shorter tag in Trouble.
-function M.process(lines, buf)
-  local results = {}
-  for _, line in ipairs(lines) do
-    -- Stop at the first location, even if the comment itself contains e.g. a timestamp.
-    local file, row, col, text = line:match("^(.-):(%d+):(%d+):(.*)$")
-    if file then
-      local item = {
-        filename = not buf and file or nil,
-        bufnr = buf,
-        lnum = tonumber(row),
-        col = tonumber(col),
-        line = text,
-      }
-
-      local start, finish, tag = Highlight.search_match(text, item.col)
-
-      if start then
-        item.tag = tag
-        item.end_col = finish
-        item.text = vim.trim(text:sub(start))
-        item.message = vim.trim(text:sub(finish):gsub("^%s*:", ""))
-        table.insert(results, item)
-      end
+-- Both formats report one-based byte positions. Keep the width of the actual
+-- spelling for Trouble, even when an alias maps to a shorter primary tag.
+local function add(results, buf, file, row, col, text)
+  row, col = tonumber(row), tonumber(col)
+  if not file or file == "" or not row or row < 1 or row > 2147483647 or not col or col < 1 or col > #text then
+    return
+  end
+  local start, finish, tag = Highlight.search_match(text, col)
+  if start then
+    local item = {
+      lnum = row,
+      col = col,
+      line = text,
+      tag = tag,
+      end_col = finish,
+      text = vim.trim(text:sub(start)),
+      message = vim.trim(text:sub(finish):gsub("^%s*:", "")),
+    }
+    -- Each item has exactly one target. Keep the table to eight fields even
+    -- for project searches that can produce tens of thousands of entries.
+    if buf then
+      item.bufnr = buf
+    else
+      item.filename = file
     end
+    results[#results + 1] = item
+  end
+end
+
+--- Raw ripgrep output uses path NUL row:column:text LF. Never split the path
+--- on LF or infer its end from digits. Custom commands still supply vimgrep lines.
+---@param output string|string[]
+function M.process(output, buf)
+  local results = {}
+  if type(output) == "table" then
+    for _, line in ipairs(output) do
+      -- The first location leaves timestamps in the comment intact.
+      add(results, buf, line:match("^(.-):(%d+):(%d+):(.*)$"))
+    end
+    return results
+  end
+
+  local pos = 1
+  while pos <= #output do
+    local sep = output:find("\0", pos, true)
+    if not sep then
+      break
+    end
+    -- Advance past a malformed record even if its coordinates cannot be read.
+    local eol = output:find("\n", sep + 1, true) or #output + 1
+    local row, col, start = output:match("^(%d+):(%d+):()", sep + 1)
+    if start then
+      local last = output:byte(eol - 1) == 13 and eol - 2 or eol - 1
+      add(results, buf, output:sub(pos, sep - 1), row, col, output:sub(start, last))
+    end
+    pos = eol + 1
   end
   return results
 end
@@ -53,6 +82,10 @@ function M.search(cb, opts)
   end
 
   local args = { command }
+  local nul = Config.is_ripgrep()
+  if nul then
+    args[#args + 1] = "--null"
+  end
   vim.list_extend(args, Config.options.search.args)
   table.insert(args, Config.search_regex(opts.keywords))
   local buf, stdin
@@ -85,10 +118,12 @@ function M.search(cb, opts)
     elseif result.code == 1 and opts.disable_not_found_warnings ~= true then
       Util.warn("no todos found")
     end
-    cb(M.process(vim.split(result.stdout or "", "\n", { plain = true, trimempty = true }), buf))
+    local output = result.stdout or ""
+    cb(M.process(nul and output or vim.split(output, "\n", { plain = true, trimempty = true }), buf))
   end
 
-  local ok, job = pcall(vim.system, args, { text = true, stdin = stdin }, vim.schedule_wrap(on_exit))
+  -- Text mode normalizes CRLF even inside a filename. Strip CR only on the payload.
+  local ok, job = pcall(vim.system, args, { text = not nul, stdin = stdin }, vim.schedule_wrap(on_exit))
   if not ok then
     Util.error(tostring(job))
     return

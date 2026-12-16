@@ -45,6 +45,25 @@ nvim -u NONE -i NONE -n -l tests/benchmark.lua
 One jump workload has a colon only on the target line. The other forces a full match attempt on
 every line. The redraw workload checks that updating 20 individual rows retains all 5,000 signs.
 
+### Compare project search performance
+
+Run the [search benchmark](tests/benchmark_search.lua) from this checkout. Pass a separate
+checkout of the baseline and the number of pairs. The following example compares against
+the last revision that split ripgrep output on colons.
+
+```sh
+git worktree add --detach ../todo-baseline 151b61c3f0cd3d38ae3c1e6a9583a97980f8b0ea
+nvim -u NONE -i NONE -n -l tests/benchmark_search.lua ../todo-baseline 9
+git worktree remove ../todo-baseline
+```
+
+The benchmark creates the same 20, 1,600 and 20,000 matches for both versions. After a warmup,
+each pair alternates the order of fresh Neovim processes. Each JSON line identifies checkout 1
+(baseline) or 2 (current). The values are process time including capture, parsing time, time to a
+populated quickfix list (all in ms), Lua allocation during parsing with GC paused (MiB), Neovim
+resident memory after list creation (MiB), time to request cancellation (ms) and stdout bytes.
+The quickfix measurement runs a separate search and polls the list every millisecond.
+
 ## Update help and check a pull request
 
 Edit [README.md](README.md) first. With Pandoc installed and a checkout of
@@ -77,6 +96,13 @@ description such as `fix(search): preserve the invoking window`.
 
 ## Matching and positions
 
+- Default ripgrep list searches read a filename through its NUL terminator, then parse only the
+  metadata and text up to LF. Text-mode CRLF normalization would corrupt POSIX filenames.
+  [Path tests](tests/paths.lua) follow actual quickfix and location-list entries after a directory
+  change and check the selected file, contents and cursor. Custom commands keep vimgrep output.
+- Telescope delivers one line at a time. Use ripgrep JSON events here so filename newlines are
+  escaped before splitting. Keep the label separate from the literal path. The picker uses a
+  one-based column for export and a zero-based column during the edit action.
 - Buffer highlights and jumps use Vim regular expressions and can check the syntax at a match.
   List searches use a ripgrep expression over files on disk or a buffer snapshot passed on stdin.
   Buffer results use the original buffer number so a window switch cannot redirect the match.
