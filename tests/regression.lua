@@ -88,9 +88,11 @@ assert(picker_opts.search == [[\b(WARN):]])
 
 if vim.fn.executable("rg") == 1 then
   dofile("tests/search.lua")
+  dofile("tests/paths.lua")
 end
 
 dofile("tests/cancellation.lua")
+dofile("tests/telescope.lua")
 
 -- A closed fold should cost one row. Opening it in another split must paint newly
 -- exposed comments even when the cursor and the window's top line stay put.

@@ -35,6 +35,7 @@ local owner = api.nvim_get_current_win()
 local buf = api.nvim_get_current_buf()
 api.nvim_buf_set_lines(buf, 0, -1, false, { "NOTE: unrelated", "  FIXME: unsaved" })
 vim.cmd("TodoLocList current_buffer_only=true keywords=FIXME")
+api.nvim_buf_set_lines(buf, 1, 2, false, { "NOTE: edit after the search started" })
 vim.cmd("wincmd p")
 local other = api.nvim_get_current_win()
 assert(

@@ -60,6 +60,18 @@ assert(items[2].tag == "FIX" and items[2].end_col == #long + 6 and items[2].mess
 assert(items[3].message == "without colon")
 assert(not highlight.match(long .. "FIXME: long"))
 
+-- Drive and UNC prefixes are part of the filename. Malformed numeric
+-- fields must not consume the next result, even without a final newline.
+local raw = table.concat({
+  [[C:\a:12:34:b.lua]] .. "\0" .. "1:1:TODO: 10:20:30: UTC\r\n",
+  "bad\0no coordinates\n",
+  "bad\0" .. "0:0:TODO: invalid\n",
+  [[\\server\share\c.lua]] .. "\0" .. "2:4:-- FIXME: second",
+})
+local parsed = search.process(raw)
+assert(#parsed == 2 and parsed[1].filename == [[C:\a:12:34:b.lua]] and parsed[1].line == "TODO: 10:20:30: UTC")
+assert(parsed[2].filename == [[\\server\share\c.lua]] and parsed[2].lnum == 2 and parsed[2].col == 4)
+
 -- An explicit keyword takes precedence over an alias with the same spelling.
 -- Alias punctuation is literal, including characters special to Vim or Lua.
 todo.setup({ keywords = { BUG = { icon = "B", alt = { "C++", "Q%", "CHECK?" } } } })
