@@ -123,6 +123,17 @@ description such as `fix(search): preserve the invoking window`.
 Calling it more than once is safe. It sends SIGTERM to a running job and discards any queued
 output before notifications, parsing or callback delivery. A failed launch returns `nil`.
 
-The list commands track one cancellation function for quickfix and one per location-list window.
-Reset cancels those jobs before unloading the modules. Direct callers such as Trouble own their
-searches independently.
+The list commands track one cancellation function for global quickfix and one per location-list
+owner. The location-list view shares its file window's job. Reset cancels those jobs before
+unloading the modules. Direct callers such as Trouble own their searches independently.
+
+At launch and delivery, compare the ID and `changedtick` of the active and last lists.
+An in-place replacement can keep its ID. A new list followed by `:colder` can leave the active
+list unchanged. Either conflict discards the result without writing to history. An unchanged
+destination gets a new entry at `nr = "$"`, even if the user started on an older entry.
+
+Window focus controls opening separately from list updates. Check the original tab, window,
+buffer and list view at delivery. A closed file window invalidates its location list.
+Global quickfix can still receive project results in the background.
+[Ownership tests](tests/ownership.lua) hold real ripgrep output until after a window or list
+change, then check the scheduled callback's effects on history, contents and focus.

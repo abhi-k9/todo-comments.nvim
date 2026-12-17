@@ -149,6 +149,7 @@ local function parse_opts(opts)
     keywords = opts:match("keywords=(%S*)"),
     cwd = opts:match("cwd=(%S*)"),
     current_buffer_only = opts:match("current_buffer_only=(%S*)") == "true",
+    open = opts:match("open=(%S*)") ~= "false",
   }
 end
 
@@ -171,40 +172,76 @@ function M.cancel_lists()
   pending = {}
 end
 
+local function getlist(owner, what)
+  return owner and vim.fn.getloclist(owner, what) or vim.fn.getqflist(what)
+end
+
+-- An ID detects selection changes, a tick detects edits to the same list.
+-- Also check the tail in case someone pushed a list and navigated back.
+-- Read only metadata, regardless of the number of matches in either list.
+local function list_state(owner)
+  local current = getlist(owner, { id = 0, changedtick = 0, winid = 0 })
+  local last = getlist(owner, { nr = "$", id = 0, changedtick = 0 })
+  return { current.id, current.changedtick, last.id, last.changedtick }, current.winid
+end
+
 function M.setlist(opts, use_loclist)
   opts = parse_opts(opts) or {}
-  -- Location lists belong to the invoking window, which may close or lose focus during the search.
-  local owner = vim.api.nvim_get_current_win()
-  local destination = use_loclist and owner or 0
+  local api = vim.api
+  local win, tab, buf = api.nvim_get_current_win(), api.nvim_get_current_tabpage(), api.nvim_get_current_buf()
+  local owner
+  if use_loclist then
+    -- A location-list window and its file window share one history and one pending job.
+    local filewin = vim.fn.getloclist(win, { filewinid = 0 }).filewinid
+    owner = filewin ~= 0 and filewin or win
+  end
+  local destination = owner or 0
   if pending[destination] then
     pending[destination]()
   end
-  pending[destination] = M.search(function(results)
+  local before, view = list_state(owner)
+  local cancel
+  cancel = M.search(function(results)
+    if pending[destination] ~= cancel then
+      return
+    end
     pending[destination] = nil
-    if use_loclist then
-      if not vim.api.nvim_win_is_valid(owner) then
-        return
-      end
-      vim.fn.setloclist(owner, {}, " ", { title = "Todo", id = "$", items = results })
+    if owner and not api.nvim_win_is_valid(owner) then
+      return
+    end
+    if opts.current_buffer_only and not api.nvim_buf_is_valid(buf) then
+      return
+    end
+    local now, current_view = list_state(owner)
+    if not vim.deep_equal(before, now) then
+      return
+    end
+
+    -- Appending at the end preserves newer entries when browsing older lists.
+    local list = { title = "Todo", nr = "$", items = results }
+    if owner then
+      vim.fn.setloclist(owner, {}, " ", list)
     else
-      vim.fn.setqflist({}, " ", { title = "Todo", id = "$", items = results })
+      vim.fn.setqflist({}, " ", list)
     end
-    if opts.open ~= false and #results > 0 then
-      if not use_loclist then
-        vim.cmd([[copen]])
-      elseif owner == vim.api.nvim_get_current_win() then
-        vim.cmd([[lopen]])
-      else
-        vim.api.nvim_win_call(owner, function()
-          vim.cmd([[lopen]])
-        end)
-      end
+    -- Publishing an unchanged destination is safe in the background. Opening
+    -- it requires the original focus and must respect a manually closed view.
+    if
+      opts.open ~= false
+      and #results > 0
+      and tab == api.nvim_get_current_tabpage()
+      and win == api.nvim_get_current_win()
+      and buf == api.nvim_get_current_buf()
+      and view == current_view
+    then
+      vim.cmd(owner and "lopen" or "copen")
     end
-    local list = use_loclist and vim.fn.getloclist(owner, { winid = 0 }) or vim.fn.getqflist({ winid = 0 })
-    if list.winid ~= 0 then
-      Highlight.attach(list.winid, true)
+    local winid = getlist(owner, { winid = 0 }).winid
+    if winid and winid ~= 0 then
+      Highlight.attach(winid, true)
     end
   end, opts)
+  pending[destination] = cancel
 end
 
 return M

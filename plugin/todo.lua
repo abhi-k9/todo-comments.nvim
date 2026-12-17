@@ -15,6 +15,8 @@ local function search_options(args)
       opts[key] = value
     elseif key == "current_buffer_only" then
       opts.current_buffer_only = value == "true"
+    elseif key == "open" then
+      opts.open = value ~= "false"
     end
   end
   return opts
