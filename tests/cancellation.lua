@@ -87,13 +87,25 @@ flush()
 cancel()
 assert(standalone == "standalone" and not direct.signal)
 
+-- A missing replacement command cancels the queued job without reserving
+-- a new history entry or changing the user's current list.
+local before = vim.fn.getqflist({ id = 0, changedtick = 0, items = 0 })
+search.setqflist(opts)
+latest:finish("queued")
+config.options.search.command = vim.fn.tempname() .. "/missing-rg"
+search.setqflist(opts)
+flush()
+assert(#messages == 1 and messages[1]:find("was not found", 1, true))
+assert(vim.deep_equal(before, vim.fn.getqflist({ id = 0, changedtick = 0, items = 0 })))
+
 -- A failed spawn must not leave a stale cancellation handle.
+config.options.search.command = vim.v.progpath
 vim.system = function()
   error("spawn failed")
 end
 search.setqflist(opts)
 search.cancel_lists()
-assert(#messages == 1 and messages[1]:find("spawn failed", 1, true))
+assert(#messages == 2 and messages[2]:find("spawn failed", 1, true))
 config.options.search.command, vim.system = command, system
 util.warn, util.error, search.process = warn, err, process
 vim.cmd("close!")

@@ -282,9 +282,21 @@ a different window. A new `:TodoLocList` only cancels the previous location
 search in the same window. Other windows, Trouble and pickers can keep
 searching. Cancelled searches leave the list alone and produce no warnings.
 
+Results open automatically only if the original tab, window and buffer have
+focus when the search finishes. If you move away or close the list window, use
+`:copen` or `:lopen` to see the results. Quickfix is global. Closing the file
+window discards its pending location results. Wiping the target of a buffer
+search also discards its results.
+
+If the active or newest list has changed when the search finishes, the pending
+results are discarded. This keeps a newer compiler or diagnostic list active.
+Otherwise the search adds a list at the end of history, preserving forward
+entries. Use `open=false` to populate the list without opening a window. The
+same ownership checks apply.
+
 >vim
     :TodoQuickFix current_buffer_only=true
-    :TodoLocList current_buffer_only=true keywords=TODO,FIXME
+    :TodoLocList current_buffer_only=true keywords=TODO,FIXME open=false
 <
 
 

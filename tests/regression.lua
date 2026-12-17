@@ -89,6 +89,7 @@ assert(picker_opts.search == [[\b(WARN):]])
 if vim.fn.executable("rg") == 1 then
   dofile("tests/search.lua")
   dofile("tests/paths.lua")
+  dofile("tests/ownership.lua")
 end
 
 dofile("tests/cancellation.lua")
