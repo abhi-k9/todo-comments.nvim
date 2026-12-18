@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Ask a question
-    url: https://github.com/folke/todo-comments.nvim/discussions
-    about: Use Github discussions instead
+  - name: Fork documentation
+    url: https://github.com/abhi-k9/todo-comments.nvim#readme
+    about: Check setup and usage for the maintained fork.
+  - name: Contributor guide
+    url: https://github.com/abhi-k9/todo-comments.nvim/blob/main/CONTRIBUTING.md
+    about: Reproduce a problem and run the local tests.
