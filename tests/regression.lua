@@ -212,19 +212,23 @@ util.warn = warn
 vim.cmd("TodoFzfLua keywords=FIXME")
 assert(picker_opts.search == [[(?i)\b(FIXME):]])
 
--- Reset only this plugin, leaving unrelated modules and their state alone.
+-- Keep existing picker references alive while retiring startup overrides.
 local other = {}
 package.loaded["todo-comments-extra"] = other
 package.loaded["todo-other"] = other
+todo.setup({ keywords = { STALE = { icon = "S" } } })
 todo.reset()
-local fresh = require("todo-comments.config")
 assert(vim.wait(1000, function()
-  return fresh.loaded
+  return config.loaded and config.options.highlight.throttle == 200
 end))
-assert(fresh ~= config and fresh.options.highlight.throttle == 200)
-assert(not highlight.enabled and highlight.timer == nil)
+assert(require("todo-comments") == todo and require("todo-comments.config") == config)
+assert(not config.keywords.STALE and not config.options.search.wrap)
+assert(highlight.enabled and highlight.timer)
+vim.cmd("TodoFzfLua keywords=FIXME")
+assert(picker_opts.search == [[\b(FIXME):]])
 assert(package.loaded["todo-comments-extra"] == other and package.loaded["todo-other"] == other)
 package.loaded["todo-comments-extra"] = nil
 package.loaded["todo-other"] = nil
+dofile("tests/lifecycle.lua")
 dofile("tests/matching.lua")
 assert(vim.v.errmsg == "", vim.v.errmsg)

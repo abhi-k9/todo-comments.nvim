@@ -66,6 +66,7 @@ end
 
 --- Search files or a snapshot of the invoking buffer. Deliver results on Neovim's main loop.
 --- The returned function cancels this search only. Cancelled searches never call cb.
+---@param cb fun(results: table[], failed?: boolean)
 ---@return fun()|nil cancel
 function M.search(cb, opts)
   opts = opts or {}
@@ -108,7 +109,7 @@ function M.search(cb, opts)
     end
     done = true
     if buf and not vim.api.nvim_buf_is_valid(buf) then
-      return cb({})
+      return cb({}, true)
     end
     -- ripgrep returns 1 for no matches and can return partial results on errors.
     if result.signal ~= 0 then
@@ -119,7 +120,11 @@ function M.search(cb, opts)
       Util.warn("no todos found")
     end
     local output = result.stdout or ""
-    cb(M.process(nul and output or vim.split(output, "\n", { plain = true, trimempty = true }), buf))
+    local items = M.process(nul and output or vim.split(output, "\n", { plain = true, trimempty = true }), buf)
+    if result.signal ~= 0 or result.code > 1 then
+      return cb(items, true)
+    end
+    cb(items)
   end
 
   -- Text mode normalizes CRLF even inside a filename. Strip CR only on the payload.
@@ -138,19 +143,6 @@ function M.search(cb, opts)
       job:kill("sigterm")
     end
   end
-end
-
--- Older callers can pass a single Ex-style option string. The current commands pass a table.
-local function parse_opts(opts)
-  if type(opts) ~= "string" then
-    return opts
-  end
-  return {
-    keywords = opts:match("keywords=(%S*)"),
-    cwd = opts:match("cwd=(%S*)"),
-    current_buffer_only = opts:match("current_buffer_only=(%S*)") == "true",
-    open = opts:match("open=(%S*)") ~= "false",
-  }
 end
 
 function M.setqflist(opts)
@@ -186,7 +178,8 @@ local function list_state(owner)
 end
 
 function M.setlist(opts, use_loclist)
-  opts = parse_opts(opts) or {}
+  -- Older callers pass a single Ex-style option string.
+  opts = type(opts) == "string" and Config.search_options(vim.split(opts, "%s+")) or opts or {}
   local api = vim.api
   local win, tab, buf = api.nvim_get_current_win(), api.nvim_get_current_tabpage(), api.nvim_get_current_buf()
   local owner
@@ -201,15 +194,16 @@ function M.setlist(opts, use_loclist)
   end
   local before, view = list_state(owner)
   local cancel
-  cancel = M.search(function(results)
+  cancel = M.search(function(results, failed)
     if pending[destination] ~= cancel then
       return
     end
     pending[destination] = nil
-    if owner and not api.nvim_win_is_valid(owner) then
+    -- Keep partial matches. An error with no usable output is not a new list.
+    if failed and #results == 0 then
       return
     end
-    if opts.current_buffer_only and not api.nvim_buf_is_valid(buf) then
+    if owner and not api.nvim_win_is_valid(owner) then
       return
     end
     local now, current_view = list_state(owner)
