@@ -35,7 +35,8 @@ With [lazy.nvim](https://github.com/folke/lazy.nvim), `opts` calls setup for you
 
 Pass just the settings you want to change. See [config.lua](lua/todo-comments/config.lua)
 for all defaults. Run `:lua =require("todo-comments.config").options` after setup to
-inspect the active settings.
+inspect the active settings. Commands and jumps are ready as soon as `setup()`
+returns, including before `VimEnter`. Searches and redraws remain asynchronous.
 
 | Keyword | Other spellings | Color |
 | --- | --- | --- |

@@ -23,7 +23,9 @@ In the empty buffer, create a sample and jump to its marker.
 The cursor should land on `TODO` on line 2. With ripgrep installed, run
 `:TodoQuickFix current_buffer_only=true` to find the same draft. No plugin
 manager or network access is needed once you have the checkout. Restart
-Neovim to load edited modules. For reports, use synthetic examples and
+Neovim to load edited modules. When testing startup, issue the command
+immediately after `setup()`. Waiting for `VimEnter` can hide a first-use failure.
+For reports, use synthetic examples and
 include only the relevant options, versions and redacted error text.
 
 ## Run the regression suite

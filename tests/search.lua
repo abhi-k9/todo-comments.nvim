@@ -70,19 +70,13 @@ assert(#items == 1 and items[1].tag == "FIX" and items[1].col == 13 and items[1]
 vim.fn.writefile({ "fixMe: mixed", "FIX: separate", "fIxMe: second" }, file)
 assert(#results({ cwd = dir, keywords = "FIXME", disable_not_found_warnings = true }) == 0)
 require("todo-comments").setup({ highlight = { case_sensitive = false } })
-assert(vim.wait(1000, function()
-  return not config.options.highlight.case_sensitive
-end))
+assert(not config.options.highlight.case_sensitive)
 items = results({ cwd = dir, keywords = "FixMe" })
 assert(#items == 2 and items[1].tag == "FIX" and items[1].text == "fixMe: mixed" and items[2].lnum == 3)
 require("todo-comments").setup({ highlight = { case_sensitive = true } })
-assert(vim.wait(1000, function()
-  return config.options.highlight.case_sensitive
-end))
+assert(config.options.highlight.case_sensitive)
 require("todo-comments").setup({ keywords = { TODO = { alt = { "C++", "CHECK?" } } } })
-assert(vim.wait(1000, function()
-  return config.keywords["C++"] == "TODO"
-end))
+assert(config.keywords["C++"] == "TODO")
 vim.fn.writefile({ "C++: first", "CHECK?: second", "CHECK: ignore" }, file)
 local filter = { "C++", "CHECK?" }
 items = results({ cwd = dir, keywords = filter })

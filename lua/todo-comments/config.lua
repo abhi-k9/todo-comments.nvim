@@ -176,7 +176,10 @@ local function compile_patterns()
   end
 end
 
-local function setup(options)
+-- A lazy command can run before VimEnter in the same call stack as setup.
+-- Publish its configuration immediately. Buffer painting stays throttled.
+function M.setup(options)
+  options = options or {}
   -- Later setup calls can override individual settings from an earlier call.
   local previous_keywords = M.options.keywords
   local base = M.loaded and M.options or defaults
@@ -218,27 +221,7 @@ local function setup(options)
   M.loaded = true
 end
 
-local generation = 0
-
-function M.setup(options)
-  options = options or {}
-  -- Keep each startup call's overrides together, even when setup runs twice before VimEnter.
-  if vim.v.vim_did_enter == 0 then
-    local scheduled = generation
-    options = vim.deepcopy(options)
-    vim.schedule(function()
-      -- A reset supersedes queued startup options, even in the same event loop turn.
-      if scheduled == generation then
-        setup(options)
-      end
-    end)
-  else
-    setup(options)
-  end
-end
-
 function M.reset()
-  generation = generation + 1
   M.loaded = false
   M.setup()
 end

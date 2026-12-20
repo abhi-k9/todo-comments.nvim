@@ -20,6 +20,7 @@ local function measure(label, run)
 end
 
 todo.setup({ highlight = { comments_only = false, throttle = 10000, multiline = false } })
+-- Older checkouts schedule setup on the next event loop turn.
 assert(vim.wait(1000, function()
   return config.loaded
 end))

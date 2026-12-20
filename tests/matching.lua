@@ -75,9 +75,7 @@ assert(parsed[2].filename == [[\\server\share\c.lua]] and parsed[2].lnum == 2 an
 -- An explicit keyword takes precedence over an alias with the same spelling.
 -- Alias punctuation is literal, including characters special to Vim or Lua.
 todo.setup({ keywords = { BUG = { icon = "B", alt = { "C++", "Q%", "CHECK?" } } } })
-assert(vim.wait(1000, function()
-  return config.keywords.BUG == "BUG"
-end))
+assert(config.keywords.BUG == "BUG")
 for _, spelling in ipairs({ "C++", "Q%", "CHECK?" }) do
   local start, finish, kw = highlight.match("-- " .. spelling .. ": yes")
   assert(start == 4 and finish == 4 + #spelling and kw == spelling)
@@ -88,9 +86,7 @@ assert(config.search_regex({ "Q%" }) == [[\b(Q%):]])
 
 -- A custom first capture can include a prefix around the keyword.
 todo.setup({ highlight = { pattern = { [[.*\@(KEYWORDS)\s*:]], [[.*(#(KEYWORDS))\s*:]] } } })
-assert(vim.wait(1000, function()
-  return #config.hl_regex == 2
-end))
+assert(#config.hl_regex == 2)
 assert(highlight.match("TODO @TODO: later") == 7)
 local start, finish, kw = highlight.match(" #FIXME: nested")
 assert(start == 2 and finish == 8 and kw == "FIXME")
@@ -98,9 +94,7 @@ assert(start == 2 and finish == 8 and kw == "FIXME")
 -- The first capture is the span. A nested prefix group must not be used as
 -- the keyword, and a repeated span in a string must not steal the jump.
 todo.setup({ highlight = { pattern = [[.*((#|\@)(KEYWORDS))\s*:]], comments_only = true } })
-assert(vim.wait(1000, function()
-  return config.options.highlight.comments_only
-end))
+assert(config.options.highlight.comments_only)
 local repeated = "local s = 'λ #FIXME: skip' -- #FIXME: selected"
 local expected = assert(repeated:find("#FIXME: selected", 1, true))
 start, finish, kw = highlight.match(repeated)
@@ -135,12 +129,8 @@ assert(select(3, highlight.match("FIXME: message", [[(FIXME):\s*(.*)]])) == "FIX
 
 todo.setup({ merge_keywords = false, keywords = { CUSTOM = { icon = "C" } } })
 todo.setup({ search = { wrap = true } })
-assert(vim.wait(1000, function()
-  return config.options.search.wrap
-end))
+assert(config.options.search.wrap)
 assert(vim.deep_equal(config.keywords, { CUSTOM = "CUSTOM" }))
 todo.setup({ merge_keywords = true })
-assert(vim.wait(1000, function()
-  return config.keywords.TODO and config.keywords.CUSTOM
-end))
+assert(config.keywords.TODO and config.keywords.CUSTOM)
 todo.disable()
