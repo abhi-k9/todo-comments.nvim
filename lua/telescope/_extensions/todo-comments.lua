@@ -56,7 +56,8 @@ local function attach(opts)
 end
 
 local function todo(opts)
-  opts = opts or {}
+  -- Picker callbacks capture one invocation. Do not wrap the caller's mappings again on reuse.
+  opts = vim.tbl_extend("force", {}, opts or {})
   opts.vimgrep_arguments = { Config.options.search.command }
   vim.list_extend(opts.vimgrep_arguments, Config.options.search.args)
   opts.search = Config.search_regex(opts.keywords)

@@ -4,13 +4,21 @@ local highlight = require("todo-comments.highlight")
 local todo = require("todo-comments")
 local buf = api.nvim_get_current_buf()
 
--- The runner starts with -u NONE. Load the commands explicitly and wait for deferred setup.
+-- Commands can run before VimEnter, immediately after a plugin manager calls setup.
 vim.cmd("runtime plugin/todo.lua")
 todo.setup({ highlight = { pattern = [[.*<(KEYWORDS)>]] } })
 todo.setup({ highlight = { throttle = 5 } })
-assert(vim.wait(1000, function()
-  return config.loaded and config.options.highlight.throttle == 5
-end))
+if vim.fn.executable("rg") == 1 then
+  api.nvim_buf_set_lines(buf, 0, -1, false, { "-- TODO: cold start" })
+  vim.cmd("TodoLocList current_buffer_only=true open=false")
+  assert(vim.wait(3000, function()
+    return #vim.fn.getloclist(0) == 1
+  end))
+  local item = vim.fn.getloclist(0)[1]
+  assert(item.bufnr == buf and item.text == "TODO: cold start" and item.col == 4)
+  vim.fn.setloclist(0, {}, "f")
+end
+assert(config.loaded and config.options.highlight.throttle == 5)
 
 -- Resolve linked theme colors and skip missing groups without creating them.
 local util = require("todo-comments.util")
@@ -170,9 +178,7 @@ assert(vim.wait(1000, function()
   return #signs() == 0
 end))
 todo.setup({ keywords = { TODO = { signs = false } } })
-assert(vim.wait(1000, function()
-  return not highlight.enabled
-end))
+assert(not highlight.enabled)
 vim.bo[note].filetype = "markdown"
 api.nvim_win_set_cursor(0, { 1, 0 })
 todo.jump_next()
@@ -181,9 +187,7 @@ assert(api.nvim_win_get_cursor(0)[1] == 2 and next(highlight.state) == nil)
 -- Wrap across batch boundaries, using the configured spelling of an alias.
 assert(highlight.match("fIxMe: default") == nil)
 todo.setup({ highlight = { case_sensitive = false }, search = { wrap = true } })
-assert(vim.wait(1000, function()
-  return config.options.search.wrap
-end))
+assert(config.options.search.wrap)
 local long = {}
 for i = 1, 300 do
   long[i] = ""
@@ -212,19 +216,21 @@ util.warn = warn
 vim.cmd("TodoFzfLua keywords=FIXME")
 assert(picker_opts.search == [[(?i)\b(FIXME):]])
 
--- Reset only this plugin, leaving unrelated modules and their state alone.
+-- Keep existing picker references alive while retiring startup overrides.
 local other = {}
 package.loaded["todo-comments-extra"] = other
 package.loaded["todo-other"] = other
+todo.setup({ keywords = { STALE = { icon = "S" } } })
 todo.reset()
-local fresh = require("todo-comments.config")
-assert(vim.wait(1000, function()
-  return fresh.loaded
-end))
-assert(fresh ~= config and fresh.options.highlight.throttle == 200)
-assert(not highlight.enabled and highlight.timer == nil)
+assert(config.loaded and config.options.highlight.throttle == 200)
+assert(require("todo-comments") == todo and require("todo-comments.config") == config)
+assert(not config.keywords.STALE and not config.options.search.wrap)
+assert(highlight.enabled and highlight.timer)
+vim.cmd("TodoFzfLua keywords=FIXME")
+assert(picker_opts.search == [[\b(FIXME):]])
 assert(package.loaded["todo-comments-extra"] == other and package.loaded["todo-other"] == other)
 package.loaded["todo-comments-extra"] = nil
 package.loaded["todo-other"] = nil
+dofile("tests/lifecycle.lua")
 dofile("tests/matching.lua")
 assert(vim.v.errmsg == "", vim.v.errmsg)

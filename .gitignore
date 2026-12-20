@@ -4,6 +4,10 @@
 /build
 /debug
 /doc/tags
-foo.*
 node_modules
-tt.*
+*.swp
+*.swo
+/.env
+/.env.*
+!/.env.example
+/repro.lua

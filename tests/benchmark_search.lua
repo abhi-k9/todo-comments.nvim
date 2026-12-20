@@ -5,17 +5,9 @@ local function elapsed(start)
   return (uv.hrtime() - start) / 1e6
 end
 
-local function sample(dir, count)
-  vim.opt.rtp:prepend(".")
-  local config = require("todo-comments.config")
-  local search = require("todo-comments.search")
-  require("todo-comments").setup({ signs = false, highlight = { enable = false } })
-  assert(vim.wait(1000, function()
-    return config.loaded
-  end))
-
-  -- Measure the same process and decoding steps separately from the real
-  -- end-to-end command. The baseline accepts a list of vimgrep lines.
+-- Keep process capture and parsed items local so neither is retained while
+-- measuring the independent end-to-end command and resident memory.
+local function decode(dir, count, config, search)
   local args = { "rg" }
   local nul = config.is_ripgrep and config.is_ripgrep()
   if nul then
@@ -38,10 +30,22 @@ local function sample(dir, count)
   local heap = (collectgarbage("count") - before) / 1024
   collectgarbage("restart")
   assert(#items == count)
-  items, output, result = nil, nil, nil
+  return process, parse, heap, bytes
+end
+
+local function sample(dir, count)
+  vim.opt.rtp:prepend(".")
+  local config = require("todo-comments.config")
+  local search = require("todo-comments.search")
+  require("todo-comments").setup({ signs = false, highlight = { enable = false } })
+  assert(vim.wait(1000, function()
+    return config.loaded
+  end))
+
+  local process, parse, heap, bytes = decode(dir, count, config, search)
   collectgarbage()
 
-  start = uv.hrtime()
+  local start = uv.hrtime()
   search.setqflist({ cwd = dir, open = false })
   assert(vim.wait(15000, function()
     return fn.getqflist({ size = 0 }).size == count

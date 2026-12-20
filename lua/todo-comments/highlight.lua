@@ -237,39 +237,43 @@ function M.update()
 end
 
 function M._update()
-  for buf, state in pairs(M.state) do
-    if vim.api.nvim_buf_is_valid(buf) then
-      -- Two windows can show overlapping parts of one buffer. Collect each visible dirty row once.
-      local todo = {} ---@type table<number, boolean>
-      for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-        -- Folds are window-local. Keep the header and jump to the first row after the fold.
-        vim.api.nvim_win_call(win, function()
-          local row = vim.fn.line("w0") - 1
-          local limit = vim.fn.line("w$")
-          while row < limit do
-            if not state.valid[row] then
-              todo[row] = true
-            end
-            row = math.max(row + 1, vim.fn.foldclosedend(row + 1))
+  if vim.fn.getcmdwintype() ~= "" then
+    return
+  end
+  -- Walk windows once. Hidden buffers keep their dirty rows until shown again.
+  local buffers = {} ---@type table<number, table<number, boolean>>
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    local state = M.state[buf]
+    if state then
+      vim.api.nvim_win_call(win, function()
+        -- Splits can overlap and have different folds. Include each visible header once.
+        local row = vim.fn.line("w0") - 1
+        local limit = vim.fn.line("w$")
+        while row < limit do
+          if not state.valid[row] then
+            buffers[buf] = buffers[buf] or {}
+            buffers[buf][row] = true
           end
-        end)
-      end
-
-      -- Paint adjacent rows together so multiline matching can carry across the range.
-      local dirty = vim.tbl_keys(todo)
-      table.sort(dirty)
-      local i = 1
-      while i <= #dirty do
-        local first = dirty[i]
-        while dirty[i + 1] == dirty[i] + 1 do
-          i = i + 1
+          row = math.max(row + 1, vim.fn.foldclosedend(row + 1))
         end
-        local last = dirty[i]
-        M.highlight(buf, first, last)
+      end)
+    end
+  end
+
+  for buf, todo in pairs(buffers) do
+    -- Paint adjacent rows together so multiline matching can carry across the range.
+    local dirty = vim.tbl_keys(todo)
+    table.sort(dirty)
+    local i = 1
+    while i <= #dirty do
+      local first = dirty[i]
+      while dirty[i + 1] == dirty[i] + 1 do
         i = i + 1
       end
-    else
-      M.state[buf] = nil
+      local last = dirty[i]
+      M.highlight(buf, first, last)
+      i = i + 1
     end
   end
 end
@@ -460,10 +464,15 @@ function M.attach(win, force)
   M.update()
 end
 
+local group
+
 function M.stop()
   M.enabled = false
   vim.api.nvim_set_decoration_provider(Config.ns, {})
-  pcall(vim.api.nvim_del_augroup_by_name, "Todo")
+  if group then
+    pcall(vim.api.nvim_del_augroup_by_id, group)
+    group = nil
+  end
   if M.timer then
     M.timer:close()
     M.timer = nil
@@ -482,12 +491,10 @@ function M.start()
   if M.enabled then
     M.stop()
   end
-  local group = vim.api.nvim_create_augroup("Todo", { clear = true })
+  group = vim.api.nvim_create_augroup("TodoCommentsHighlight", { clear = true })
   vim.api.nvim_create_autocmd("ColorScheme", {
     group = group,
-    callback = function()
-      vim.defer_fn(Config.colors, 10)
-    end,
+    callback = Config.colors,
   })
   -- Search and jump users can opt out of all buffer, parser and redraw work.
   if not Config.options.highlight.enable and not Config.has_signs then

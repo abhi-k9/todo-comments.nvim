@@ -3,19 +3,13 @@
 This fork of [folke/todo-comments.nvim](https://github.com/folke/todo-comments.nvim) highlights comments
 such as `TODO:`, `HACK:`, and `BUG:` in Neovim and lets you search for them across a project.
 
-To run the fork from a checkout, find the code behind a command, or run the tests,
-see the [contributor guide](CONTRIBUTING.md).
+**Quick start** — call `require("todo-comments").setup()` once, then run
+`:TodoQuickFix` in a project or `:TodoLocList current_buffer_only=true` in a draft.
+Use `:help todo-comments.nvim.txt` for offline help.
 
-![image](https://user-images.githubusercontent.com/292349/118135272-ad21e980-b3b7-11eb-881c-e45a4a3d6192.png)
-
-## ✨ Features
-
-- **highlight** your todo comments in different styles
-- recognize comments using Tree-sitter or Vim syntax
-- configurable **signs**
-- search project files or the current buffer in a **quickfix** or **location** list
-- open todos in [Trouble](https://github.com/folke/trouble.nvim)
-- search todos with [Telescope](https://github.com/nvim-telescope/telescope.nvim), [fzf-lua](https://github.com/ibhagwan/fzf-lua) or [Snacks](https://github.com/folke/snacks.nvim)
+The [contributor guide](CONTRIBUTING.md) covers a clean checkout, tests and benchmarks.
+See [fork changes](https://github.com/abhi-k9/todo-comments.nvim/commits/main/) and
+[upstream releases](https://github.com/folke/todo-comments.nvim/releases) for history.
 
 ## ⚡️ Requirements
 
@@ -28,9 +22,7 @@ Optional pickers have their own installation requirements. For example, Telescop
 
 ## 📦 Installation
 
-Install the plugin with your preferred package manager:
-
-### [lazy.nvim](https://github.com/folke/lazy.nvim)
+With [lazy.nvim](https://github.com/folke/lazy.nvim), `opts` calls setup for you.
 
 ```lua
 {
@@ -41,82 +33,36 @@ Install the plugin with your preferred package manager:
 
 ## ⚙️ Configuration
 
-Todo comes with the following defaults:
+Pass just the settings you want to change. See [config.lua](lua/todo-comments/config.lua)
+for all defaults. Run `:lua =require("todo-comments.config").options` after setup to
+inspect the active settings. Commands and jumps are ready as soon as `setup()`
+returns, including before `VimEnter`. Searches and redraws remain asynchronous.
 
-```lua
-{
-  signs = true, -- show icons in the signs column
-  sign_priority = 8, -- sign priority
-  -- keywords recognized as todo comments
-  keywords = {
-    FIX = {
-      icon = " ", -- icon used for the sign, and in search results
-      color = "error", -- can be a hex color, or a named color (see below)
-      alt = { "FIXME", "BUG", "FIXIT", "ISSUE" }, -- a set of other keywords that map to FIX
-      -- signs = false, -- configure signs for some keywords individually
-    },
-    TODO = { icon = " ", color = "info" },
-    HACK = { icon = " ", color = "warning" },
-    WARN = { icon = " ", color = "warning", alt = { "WARNING", "XXX" } },
-    PERF = { icon = " ", alt = { "OPTIM", "PERFORMANCE", "OPTIMIZE" } },
-    NOTE = { icon = " ", color = "hint", alt = { "INFO" } },
-    TEST = { icon = "⏲ ", color = "test", alt = { "TESTING", "PASSED", "FAILED" } },
-  },
-  gui_style = {
-    fg = "NONE", -- The gui style to use for the fg highlight group.
-    bg = "BOLD", -- The gui style to use for the bg highlight group.
-  },
-  merge_keywords = true, -- when true, custom keywords will be merged with the defaults
-  -- highlighting of the line containing the todo comment
-  -- * before: highlights before the keyword (typically comment characters)
-  -- * keyword: highlights of the keyword
-  -- * after: highlights after the keyword (todo text)
-  highlight = {
-    enable = true, -- highlight text independently of signs
-    multiline = true, -- enable multiline todo comments
-    multiline_pattern = "^.", -- lua pattern to match the next multiline from the start of the matched keyword
-    multiline_context = 10, -- extra lines that will be re-evaluated when changing a line
-    before = "", -- "fg" or "bg" or empty
-    keyword = "wide", -- "fg", "bg", "wide", "wide_bg", "wide_fg" or empty. Wide styles include adjacent text.
-    after = "fg", -- "fg" or "bg" or empty
-    -- pattern can be a string, or a table of regexes that will be checked
-    pattern = [[.*<(KEYWORDS)\s*:]], -- pattern or table of patterns, used for highlighting (vim regex)
-    -- pattern = { [[.*<(KEYWORDS)\s*:]], [[.*\@(KEYWORDS)\s*]] }, -- pattern used for highlighting (vim regex)
-    case_sensitive = true, -- match keyword case in buffers, jumps and project searches
-    comments_only = true, -- use Tree-sitter or Vim syntax to recognize comments
-    comments_only_ft_override = {}, -- e.g. { markdown = false } to include headings and prose
-    max_line_len = 400, -- skip longer lines (in bytes) when highlighting and jumping
-    exclude = {}, -- list of file types to exclude highlighting
-    throttle = 200, -- milliseconds between redraws
-  },
-  -- list of named colors where we try to extract the guifg from the
-  -- list of highlight groups or use the hex color if hl not found as a fallback
-  colors = {
-    error = { "DiagnosticError", "ErrorMsg", "#DC2626" },
-    warning = { "DiagnosticWarn", "WarningMsg", "#FBBF24" },
-    info = { "DiagnosticInfo", "#2563EB" },
-    hint = { "DiagnosticHint", "#10B981" },
-    default = { "Identifier", "#7C3AED" },
-    test = { "Identifier", "#FF00FF" },
-  },
-  search = {
-    wrap = false, -- let jumps continue from the opposite end of the buffer
-    command = "rg",
-    -- ripgrep = true, -- override automatic detection for a compatible wrapper
-    args = {
-      "--color=never",
-      "--no-heading",
-      "--with-filename",
-      "--line-number",
-      "--column",
-    },
-    -- regex that will be used to match keywords.
-    -- don't replace the (KEYWORDS) placeholder
-    pattern = [[\b(KEYWORDS):]], -- ripgrep regex
-    -- pattern = [[\b(KEYWORDS)\b]], -- match without the extra colon. You'll likely get false positives
-  },
-}
-```
+| Keyword | Other spellings | Color |
+| --- | --- | --- |
+| FIX | FIXME, BUG, FIXIT, ISSUE | error |
+| TODO | | info |
+| HACK | | warning |
+| WARN | WARNING, XXX | warning |
+| PERF | OPTIM, PERFORMANCE, OPTIMIZE | default |
+| NOTE | INFO | hint |
+| TEST | TESTING, PASSED, FAILED | test |
+
+- Signs default to `signs = true` and `sign_priority = 8`. Set `signs` on a keyword
+  to override the global setting. Use `icon = "!"` for a plain text sign.
+- Each keyword accepts a hex color or a name from `colors`. Named colors use the
+  first available highlight foreground or hex fallback in their list.
+- `highlight.before`, `highlight.keyword` and `highlight.after` default to `""`,
+  `"wide"` and `"fg"`. Use `"fg"`, `"bg"` or `""` to color text, fill the background
+  or skip a region. A keyword can also use `"wide_fg"`, `"wide_bg"` or `"wide"`
+  (wide background) to include adjacent text.
+- `gui_style.fg` defaults to `"NONE"` and `gui_style.bg` to `"BOLD"`. Combine styles
+  with commas, for example `"bold,italic"`. The plugin respects custom highlight
+  groups and links such as `:highlight link TodoFgTODO Special`.
+- Multiline highlighting is on by default. `highlight.multiline_pattern` is a Lua
+  pattern (`"^."`) tested from the keyword column on the next line.
+  `highlight.multiline_context` controls how many nearby rows to recheck (10).
+  `highlight.exclude` lists filetypes to skip. Redraws are throttled to 200 ms.
 
 ### Custom keywords
 
@@ -136,6 +82,11 @@ require("todo-comments").setup({
 This recognizes `REVIEW:` and `CHECK?:`. Omit `merge_keywords = false` to keep the built-in
 keywords too. Later `setup()` calls preserve earlier settings. With merging disabled, supplying
 a new `keywords` table replaces the whole set.
+
+Use `require("todo-comments").disable()` to clear highlights and signs, then
+`enable()` on the same module to resume. `reset()` cancels pending list searches
+and restores default settings, including highlighting. Existing picker references
+continue to work.
 
 ### Jumping
 
@@ -159,7 +110,7 @@ end, { desc = "Next warning comment" })
 
 ## 🚀 Usage
 
-**Todo** matches on any text that starts with one of your defined keywords (or alt) followed by a colon:
+By default a marker is a configured keyword or alias followed by a colon.
 
 - TODO: do something
 - FIX: this should be fixed
@@ -230,12 +181,18 @@ matching pattern wins.
 List aliases explicitly to include them. For example, this search includes both `FIX:` and `FIXME:`.
 
 ```vim
-:TodoFzfLua cwd=~/projects/foobar keywords=FIX,FIXME
+:TodoQuickFix cwd=src keywords=FIX,FIXME
+:TodoFzfLua cwd=src keywords=FIX,FIXME
 ```
 
 `:TodoQuickFix` and `:TodoLocList` also accept `current_buffer_only=true`. This searches a snapshot
 of the invoking buffer, including unsaved edits and unnamed buffers. It takes precedence over `cwd`
-and sends the text to ripgrep on standard input. An empty search does not open a list window.
+and sends the text to ripgrep on standard input.
+
+No matches produce an empty list without opening a window. If the command fails,
+the plugin reports the error and keeps any valid matches. A failure without usable
+matches leaves the previous list intact. Check `:echo executable('rg')` if ripgrep
+is missing from Neovim's path.
 
 The default search returns one result per matching line, at the first match for the requested
 keywords. On a line containing `TODO: first FIX: second`, `keywords=TODO` jumps to `TODO` and
@@ -270,7 +227,21 @@ With ripgrep, quickfix, location lists and Trouble preserve literal filenames, i
 Snacks integrations use their own grep backends.
 
 The plugin recognizes `rg` and `rg.exe` by executable name, including absolute paths.
-Keep the default output flags when adding search filters such as `--hidden` or `--glob`.
+When adding filters to `search.args`, keep the default output flags. For example, to
+include hidden files but skip Git metadata, pass the following options to `setup()`.
+
+```lua
+require("todo-comments").setup({
+  search = {
+    args = {
+      "--color=never", "--no-heading", "--with-filename", "--line-number", "--column",
+      "--hidden", "--glob", "!.git",
+    },
+  },
+})
+```
+
+Ripgrep still respects ignore files.
 The plugin adds `--null` for list and Trouble searches and `--json` for Telescope. Avoid
 flags that replace the output format, suppress filenames or change line and column fields.
 
@@ -280,21 +251,16 @@ per line, with one-based byte columns. This legacy format cannot distinguish a n
 `:number:number:` inside a filename. Set `search.ripgrep = true` for a wrapper that supports
 both ripgrep formats. Set it to `false` to force the legacy format.
 
-### 🔎 `:TodoQuickFix`
+### Lists
 
-This uses the quickfix list to show all todos in your project.
-
-![image](https://user-images.githubusercontent.com/292349/118135332-bf9c2300-b3b7-11eb-9a40-1307feb27c44.png)
-
-### 🔎 `:TodoLocList`
-
-This opens project matches in the invoking window’s location list.
-
-![image](https://user-images.githubusercontent.com/292349/118135332-bf9c2300-b3b7-11eb-9a40-1307feb27c44.png)
+Use `:TodoQuickFix` for a project-wide list shared across tabs, or `:TodoLocList`
+for a list local to the invoking window. Navigate with `:cnext` and `:cprevious`
+or `:lnext` and `:lprevious` respectively.
 
 ### 🚦 `:Trouble todo`
 
 [Trouble](https://github.com/folke/trouble.nvim) groups matches by their primary keyword.
+`:TodoTrouble` forwards arguments to `:Trouble todo`.
 For example, the following filter includes `FIX` and its aliases such as `FIXME` and `BUG`.
 
 ```vim
@@ -303,17 +269,17 @@ For example, the following filter includes `FIX` and its aliases such as `FIXME`
 
 ### 🔭 `:TodoTelescope`
 
-Search project todos with Telescope after loading the extension.
+Search project todos with [Telescope](https://github.com/nvim-telescope/telescope.nvim)
+after loading the extension.
 
 ```lua
 require("telescope").load_extension("todo-comments")
 ```
 
-![image](https://user-images.githubusercontent.com/292349/118135371-ccb91200-b3b7-11eb-9002-66af3b683cf0.png)
-
 ### 🔎 `:TodoFzfLua`
 
-Search project todos with fzf-lua. From Lua, pass a directory and a list of keywords directly.
+Search project todos with [fzf-lua](https://github.com/ibhagwan/fzf-lua). From Lua,
+pass a directory and a list of keywords directly.
 
 ```lua
 require("todo-comments.fzf").todo({ cwd = ".", keywords = { "TODO", "NOTE" } })
@@ -321,12 +287,9 @@ require("todo-comments.fzf").todo({ cwd = ".", keywords = { "TODO", "NOTE" } })
 
 ### Snacks picker
 
-With Snacks and its picker enabled before todo-comments setup, open the picker from Lua.
+Enable [Snacks](https://github.com/folke/snacks.nvim) and its picker before setup,
+then open the picker from Lua.
 
 ```lua
 Snacks.picker.todo_comments({ keywords = { "TODO", "FIXME" } })
 ```
-
-<!-- markdownlint-disable-file MD033 -->
-<!-- markdownlint-configure-file { "MD013": { "line_length": 120 } } -->
-<!-- markdownlint-configure-file { "MD004": { "style": "sublist" } } -->

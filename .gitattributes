@@ -1,0 +1,2 @@
+# Keep shell interpreter lines and generated help consistent across platforms.
+* text=auto eol=lf

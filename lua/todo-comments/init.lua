@@ -6,7 +6,7 @@ local M = {}
 
 M.setup = config.setup
 
---- Stop the old highlighter and reload only this plugin's modules with defaults.
+--- Restore defaults without orphaning picker references or buffer observers.
 function M.reset()
   M.disable()
   -- Scheduled callbacks from a previous configuration must not reopen lists.
@@ -14,12 +14,7 @@ function M.reset()
   if search then
     search.cancel_lists()
   end
-  for name in pairs(package.loaded) do
-    if type(name) == "string" and (name == "todo-comments" or vim.startswith(name, "todo-comments.")) then
-      package.loaded[name] = nil
-    end
-  end
-  require("todo-comments").setup()
+  config.reset()
 end
 
 --- Clear buffer highlights and signs. Commands and jump mappings remain available.

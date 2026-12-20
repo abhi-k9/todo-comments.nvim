@@ -3,7 +3,7 @@ if vim.fn.has("nvim-0.12") == 0 then
   error("todo-comments.nvim requires Neovim 0.12.0 or newer")
 end
 
-local Util = require("todo-comments.util")
+local Colors = require("todo-comments.colors")
 
 --- @class TodoConfig
 local M = {}
@@ -19,17 +19,14 @@ M.ns = vim.api.nvim_create_namespace("todo-comments")
 M.sign_ns = vim.api.nvim_create_namespace("todo-signs")
 
 --- @class TodoOptions
--- TODO: add support for markdown todos
 local defaults = {
   signs = true, -- show icons in the signs column
   sign_priority = 8, -- sign priority
-  -- keywords recognized as todo comments
   keywords = {
     FIX = {
       icon = " ", -- icon used for the sign, and in search results
       color = "error", -- can be a hex color, or a named color (see below)
       alt = { "FIXME", "BUG", "FIXIT", "ISSUE" }, -- a set of other keywords that map to FIX
-      -- signs = false, -- configure signs for some keywords individually
     },
     TODO = { icon = " ", color = "info" },
     HACK = { icon = " ", color = "warning" },
@@ -39,25 +36,19 @@ local defaults = {
     TEST = { icon = "⏲ ", color = "test", alt = { "TESTING", "PASSED", "FAILED" } },
   },
   gui_style = {
-    fg = "NONE", -- The gui style to use for the fg highlight group.
-    bg = "BOLD", -- The gui style to use for the bg highlight group.
+    fg = "NONE",
+    bg = "BOLD",
   },
   merge_keywords = true, -- when true, custom keywords will be merged with the defaults
-  -- highlighting of the line containing the todo comment
-  -- * before: highlights before the keyword (typically comment characters)
-  -- * keyword: highlights of the keyword
-  -- * after: highlights after the keyword (todo text)
   highlight = {
     enable = true, -- highlight text independently of signs
     multiline = true, -- enable multiline todo comments
-    multiline_pattern = "^.", -- lua pattern to match the next multiline from the start of the matched keyword
+    multiline_pattern = "^.", -- check the next line from the keyword column
     multiline_context = 10, -- extra lines that will be re-evaluated when changing a line
     before = "", -- "fg" or "bg" or empty
     keyword = "wide", -- "fg", "bg", "wide", "wide_bg", "wide_fg" or empty. Wide styles include adjacent text.
     after = "fg", -- "fg" or "bg" or empty
-    -- pattern can be a string, or a table of regexes that will be checked
     pattern = [[.*<(KEYWORDS)\s*:]], -- pattern or table of patterns, used for highlighting (vim regex)
-    -- pattern = { [[.*<(KEYWORDS)\s*:]], [[.*\@(KEYWORDS)\s*]] }, -- pattern used for highlighting (vim regex)
     case_sensitive = true, -- match keyword case in buffers, jumps and project searches
     comments_only = true, -- use Tree-sitter or Vim syntax to recognize comments
     comments_only_ft_override = {}, -- e.g. { markdown = false } to include headings and prose
@@ -65,8 +56,7 @@ local defaults = {
     exclude = {}, -- list of file types to exclude highlighting
     throttle = 200, -- milliseconds between redraws
   },
-  -- list of named colors where we try to extract the guifg from the
-  -- list of highlight groups or use the hex color if hl not found as a fallback
+  -- Try highlight foregrounds in order, then use the hex fallback.
   colors = {
     error = { "DiagnosticError", "ErrorMsg", "#DC2626" },
     warning = { "DiagnosticWarn", "WarningMsg", "#FBBF24" },
@@ -86,14 +76,28 @@ local defaults = {
       "--line-number",
       "--column",
     },
-    -- regex that will be used to match keywords.
-    -- don't replace the (KEYWORDS) placeholder
+    -- Both regex engines expand KEYWORDS with their own escaping rules.
     pattern = [[\b(KEYWORDS):]], -- ripgrep regex
-    -- pattern = [[\b(KEYWORDS)\b]], -- match without the extra colon. You'll likely get false positives
   },
 }
 
 local spellings = {}
+
+-- Share the argument grammar between list commands, Lua strings and fzf-lua.
+function M.search_options(args)
+  local opts = {}
+  for _, arg in ipairs(args) do
+    local key, value = arg:match("^([%w_]+)=(.*)$")
+    if key == "cwd" or key == "keywords" then
+      opts[key] = value
+    elseif key == "current_buffer_only" then
+      opts.current_buffer_only = value == "true"
+    elseif key == "open" then
+      opts.open = value ~= "false"
+    end
+  end
+  return opts
+end
 
 -- Keep the vimgrep contract for other tools, including their exact arguments.
 -- A full path to rg (or rg.exe) should work the same as the default command.
@@ -172,17 +176,23 @@ local function compile_patterns()
   end
 end
 
-local function setup(options)
+-- A lazy command can run before VimEnter in the same call stack as setup.
+-- Publish its configuration immediately. Buffer painting stays throttled.
+function M.setup(options)
+  options = options or {}
   -- Later setup calls can override individual settings from an earlier call.
+  local previous_keywords = M.options.keywords
   local base = M.loaded and M.options or defaults
-  M.options = vim.tbl_deep_extend("force", {}, base, options)
+  local merged = vim.tbl_deep_extend("force", {}, base, options)
 
   -- A later, unrelated setup call must preserve a replacement keyword set.
-  if options.keywords and not M.options.merge_keywords then
-    M.options.keywords = options.keywords
+  if options.keywords and not merged.merge_keywords then
+    merged.keywords = options.keywords
   elseif options.merge_keywords and not base.merge_keywords then
-    M.options.keywords = vim.tbl_deep_extend("force", {}, defaults.keywords, M.options.keywords)
+    merged.keywords = vim.tbl_deep_extend("force", {}, defaults.keywords, merged.keywords)
   end
+  -- Deep extension can share untouched subtables with the defaults and caller.
+  M.options = vim.deepcopy(merged)
 
   M.keywords = {}
   for kw, opts in pairs(M.options.keywords) do
@@ -203,7 +213,7 @@ local function setup(options)
 
   compile_patterns()
   M.colors()
-  M.signs()
+  M.signs(previous_keywords)
   require("todo-comments.highlight").start()
   if Snacks and pcall(require, "snacks.picker") then
     Snacks.picker.sources.todo_comments = require("todo-comments.snacks").source
@@ -211,19 +221,9 @@ local function setup(options)
   M.loaded = true
 end
 
-function M.setup(options)
-  options = options or {}
-  -- Keep each startup call's overrides together, even when setup runs twice before VimEnter.
-  if vim.v.vim_did_enter == 0 then
-    vim.schedule(function()
-      -- A reset can unload this module before the scheduled callback runs.
-      if package.loaded["todo-comments.config"] == M then
-        setup(options)
-      end
-    end)
-  else
-    setup(options)
-  end
+function M.reset()
+  M.loaded = false
+  M.setup()
 end
 
 function M.show_sign(opts)
@@ -233,7 +233,18 @@ function M.show_sign(opts)
   return M.options.signs
 end
 
-function M.signs()
+function M.signs(previous_keywords)
+  -- Clearing placements leaves global definitions behind. Only retire a
+  -- removed keyword if the sign still points at our own highlight group.
+  for kw in pairs(previous_keywords or {}) do
+    if not M.options.keywords[kw] then
+      local name = "todo-sign-" .. kw
+      local sign = vim.fn.sign_getdefined(name)[1]
+      if sign and sign.texthl == "TodoSign" .. kw then
+        vim.fn.sign_undefine(name)
+      end
+    end
+  end
   M.has_signs = false
   for kw, opts in pairs(M.options.keywords) do
     M.has_signs = M.has_signs or M.show_sign(opts)
@@ -246,57 +257,7 @@ end
 
 --- Build highlight groups from the current color scheme, including on ColorScheme changes.
 function M.colors()
-  local normal = Util.get_hl("Normal")
-  local normal_fg = normal.foreground
-  local normal_bg = normal.background
-  local default_dark = "#000000"
-  local default_light = "#FFFFFF"
-  if not normal_fg and not normal_bg then
-    normal_fg = default_light
-    normal_bg = default_dark
-  elseif not normal_fg then
-    normal_fg = Util.maximize_contrast(normal_bg, default_dark, default_light)
-  elseif not normal_bg then
-    normal_bg = Util.maximize_contrast(normal_fg, default_dark, default_light)
-  end
-  local fg_gui = M.options.gui_style.fg
-  local bg_gui = M.options.gui_style.bg
-
-  local sign_hl = Util.get_hl("SignColumn")
-  local sign_bg = sign_hl and sign_hl.background or "NONE"
-
-  for kw, opts in pairs(M.options.keywords) do
-    local kw_color = opts.color or "default"
-    local hex
-
-    if kw_color:sub(1, 1) == "#" then
-      hex = kw_color
-    else
-      local colors = M.options.colors[kw_color]
-      colors = type(colors) == "string" and { colors } or colors
-
-      for _, color in pairs(colors) do
-        if color:sub(1, 1) == "#" then
-          hex = color
-          break
-        end
-        local c = Util.get_hl(color)
-        if c and c.foreground then
-          hex = c.foreground
-          break
-        end
-      end
-    end
-    if not hex then
-      error("Todo: no color for " .. kw)
-    end
-    -- Background-style labels need readable text on top of the keyword color.
-    local fg = Util.maximize_contrast(hex, normal_fg, normal_bg)
-
-    vim.cmd("hi def TodoBg" .. kw .. " guibg=" .. hex .. " guifg=" .. fg .. " gui=" .. bg_gui)
-    vim.cmd("hi def TodoFg" .. kw .. " guibg=NONE guifg=" .. hex .. " gui=" .. fg_gui)
-    vim.cmd("hi def TodoSign" .. kw .. " guibg=" .. sign_bg .. " guifg=" .. hex .. " gui=NONE")
-  end
+  Colors.apply(M.options)
 end
 
 return M

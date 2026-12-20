@@ -7,13 +7,26 @@ Run these commands with Neovim on your path. The plugin is written in Lua and ca
 ```sh
 git clone https://github.com/abhi-k9/todo-comments.nvim.git
 cd todo-comments.nvim
-nvim --clean --cmd 'set runtimepath^=.' -c 'lua require("todo-comments").setup()' lua/todo-comments/config.lua
+nvim --clean --cmd 'lua vim.opt.runtimepath:prepend(vim.fn.getcwd())' -c 'lua require("todo-comments").setup()'
 ```
 
-From the top of the file, run `:lua require("todo-comments").jump_next()`.
-The cursor should land on the `TODO` in the comment above the defaults table.
-The `--cmd` puts this checkout on the runtime path before Neovim loads plugin commands.
-Restart with the same command after editing a module so Neovim loads your changes.
+The absolute runtime path keeps the plugin available after a directory change.
+In the empty buffer, create a sample and jump to its marker.
+
+```vim
+:setfiletype lua
+:call setline(1, ['local x = 1', '-- TODO: local check'])
+:lua vim.treesitter.start(0, "lua")
+:lua require("todo-comments").jump_next()
+```
+
+The cursor should land on `TODO` on line 2. With ripgrep installed, run
+`:TodoQuickFix current_buffer_only=true` to find the same draft. No plugin
+manager or network access is needed once you have the checkout. Restart
+Neovim to load edited modules. When testing startup, issue the command
+immediately after `setup()`. Waiting for `VimEnter` can hide a first-use failure.
+For reports, use synthetic examples and
+include only the relevant options, versions and redacted error text.
 
 ## Run the regression suite
 
@@ -27,11 +40,11 @@ Run the suite on both 0.12 and 0.13 when changing Neovim API calls.
 The runner exits silently on success and prints the failed assertion on error.
 To select a particular binary, run `NVIM=/path/to/nvim ./scripts/test`.
 The suite exercises real buffers, folds, split windows, extmarks and syntax highlighting.
-It stubs the fzf-lua picker. The [cancellation tests](tests/cancellation.lua) control process exit
+The [lifecycle tests](tests/lifecycle.lua) cover setup, reset, colors and hidden buffers.
+The suite stubs the fzf-lua picker. The [cancellation tests](tests/cancellation.lua) control process exit
 and callback ordering, including results already queued on Neovim's main loop. With `rg` on your
 path the suite also runs [search integration tests](tests/search.lua) for project files and unsaved buffers.
 For changes to an integration, also try the affected command with that plugin installed.
-For an end-to-end search, put `rg` on your path and run `:TodoQuickFix` or `:TodoLocList` in the clean session above.
 
 ### Compare jump and redraw performance
 
@@ -43,7 +56,8 @@ nvim -u NONE -i NONE -n -l tests/benchmark.lua
 ```
 
 One jump workload has a colon only on the target line. The other forces a full match attempt on
-every line. The redraw workload checks that updating 20 individual rows retains all 5,000 signs.
+every line. The redraw workloads check that updating 20 individual rows retains all 5,000
+signs and measure 100 redraw checks with 500 hidden buffers.
 
 ### Compare project search performance
 
@@ -78,20 +92,20 @@ git diff --check
 
 If `panvimdoc.sh` is on your path, `./scripts/docs` finds it automatically. Commit the regenerated
 `doc/todo-comments.nvim.txt` with the README. [CI](.github/workflows/ci.yml) pins the panvimdoc
-revision, checks for help drift and debug calls, and runs the suite with ripgrep on both Neovim
-versions. The workflow has read-only access. Use a scoped pull request title with a lowercase
+revision, verifies the StyLua archive and checks help and debug calls. It tests both
+Neovim versions with ripgrep. The workflow has read-only access. Use a scoped pull request title with a lowercase
 description such as `fix(search): preserve the invoking window`.
 
 ## Find the code for a change
 
 | When working on… | Start here |
 | --- | --- |
-| Setup, defaults or aliases | [init.lua](lua/todo-comments/init.lua) exposes the public API. [config.lua](lua/todo-comments/config.lua) maps aliases to keywords and builds patterns, colors and signs. |
+| Setup, defaults or aliases | [init.lua](lua/todo-comments/init.lua) exposes the public API. [config.lua](lua/todo-comments/config.lua) maps aliases to keywords, compiles patterns and defines signs. |
 | Buffer highlighting | [highlight.lua](lua/todo-comments/highlight.lua) watches buffers and parsers. Edits invalidate cached rows. A decoration provider schedules a throttled redraw for newly visible rows. Each window can have different closed folds. |
 | Cursor navigation | [jump.lua](lua/todo-comments/jump.lua) reuses the buffer matcher and comment detection. It reads rows in batches and wraps at most once. Filters distinguish aliases from their canonical keyword. |
 | Project search and lists | [plugin/todo.lua](plugin/todo.lua) registers Ex commands. [search.lua](lua/todo-comments/search.lua) runs the search with `vim.system()`, parses matches and delivers them to quickfix, a location list or Trouble. |
 | Picker results | [fzf-lua](lua/todo-comments/fzf.lua), [Snacks](lua/todo-comments/snacks.lua) and [Telescope](lua/telescope/_extensions/todo-comments.lua) pass a search pattern to their pickers. Trouble consumes parsed results through its [v2 provider](lua/trouble/providers/todo.lua) or [v3 source](lua/trouble/sources/todo.lua). |
-| Color contrast | [util.lua](lua/todo-comments/util.lua) reads highlight groups and chooses a readable foreground for each keyword background. |
+| Color contrast | [colors.lua](lua/todo-comments/colors.lua) updates plugin-owned groups. [util.lua](lua/todo-comments/util.lua) reads linked theme colors and compares contrast. |
 | A regression | [tests/regression.lua](tests/regression.lua) sets up the plugin in a headless session. Add an assertion near the case that exercises the same behavior. |
 
 ## Matching and positions
@@ -122,10 +136,14 @@ description such as `fix(search): preserve the invoking window`.
 `Search.search(callback, opts)` returns a cancellation function when a process starts.
 Calling it more than once is safe. It sends SIGTERM to a running job and discards any queued
 output before notifications, parsing or callback delivery. A failed launch returns `nil`.
+A completed job calls `callback(items)` or `callback(items, true)` for a failed process
+or invalidated snapshot. Keep partial matches. A failed job with no usable output
+leaves list history alone. Exit code 1 is a normal empty ripgrep search.
 
 The list commands track one cancellation function for global quickfix and one per location-list
-owner. The location-list view shares its file window's job. Reset cancels those jobs before
-unloading the modules. Direct callers such as Trouble own their searches independently.
+owner. The location-list view shares its file window's job. Reset cancels those jobs and
+restores defaults in the same modules. Keeping module identity lets existing pickers use
+the current settings and avoids duplicate observers. Trouble owns its searches independently.
 
 At launch and delivery, compare the ID and `changedtick` of the active and last lists.
 An in-place replacement can keep its ID. A new list followed by `:colder` can leave the active

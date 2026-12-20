@@ -22,7 +22,11 @@ package.loaded["telescope.builtin"] = {
 }
 local extension = require("telescope._extensions.todo-comments")
 local cwd = vim.fn.fnamemodify(".", ":p")
-extension.todo({ cwd = cwd })
+local opts = { cwd = cwd, keywords = { "TODO" } }
+local saved = vim.deepcopy(opts)
+extension.todo(opts)
+extension.todo(opts)
+assert(vim.deep_equal(opts, saved), "picker setup modified reusable options")
 assert(vim.tbl_contains(picker.vimgrep_arguments, "--json"))
 assert(not vim.tbl_contains(original.args, "--json"))
 local make = picker.entry_maker

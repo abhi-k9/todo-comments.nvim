@@ -20,6 +20,7 @@ local function measure(label, run)
 end
 
 todo.setup({ highlight = { comments_only = false, throttle = 10000, multiline = false } })
+-- Older checkouts schedule setup on the next event loop turn.
 assert(vim.wait(1000, function()
   return config.loaded
 end))
@@ -51,4 +52,19 @@ measure("20 single-row redraws among 5,000 signs", function()
   end
 end)
 assert(#vim.fn.sign_getplaced(buf, { group = "todo-signs" })[1].signs == #lines)
+
+-- A project can have hundreds of visited buffers and only one visible window.
+for _ = 1, 500 do
+  api.nvim_set_current_buf(api.nvim_create_buf(true, false))
+  highlight.attach()
+end
+api.nvim_set_current_buf(buf)
+vim.cmd("redraw")
+highlight._update()
+assert(vim.tbl_count(highlight.state) >= 501)
+measure("100 redraw checks with 500 hidden buffers", function()
+  for _ = 1, 100 do
+    highlight._update()
+  end
+end)
 todo.disable()

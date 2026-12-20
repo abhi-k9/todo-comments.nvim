@@ -27,9 +27,9 @@ vim.system = function(_, _, on_exit)
     assert(not self.closing and not self.signal)
     self.signal = signal
   end
-  function job:finish(text, signal)
+  function job:finish(text, signal, code)
     self.closing = true
-    on_exit({ stdout = "a:1:1:TODO: " .. text, code = 0, signal = signal or 0 })
+    on_exit({ stdout = text and "a:1:1:TODO: " .. text or "", code = code or 0, signal = signal or 0 })
   end
   latest = job
   return job
@@ -86,6 +86,27 @@ direct:finish("standalone")
 flush()
 cancel()
 assert(standalone == "standalone" and not direct.signal)
+
+-- A process that failed completely must not push an empty list over useful
+-- results. A partial failure still delivers matches, and code 1 means no hits.
+local fields = { id = 0, nr = 0, changedtick = 0, items = 0 }
+local qf, loc = vim.fn.getqflist(fields), vim.fn.getloclist(0, fields)
+search.setqflist(opts)
+latest:finish(nil, 0, 2)
+search.setloclist(opts)
+latest:finish(nil, 15)
+flush()
+assert(#messages == 2)
+assert(vim.deep_equal(qf, vim.fn.getqflist(fields)))
+assert(vim.deep_equal(loc, vim.fn.getloclist(0, fields)))
+search.setqflist(opts)
+latest:finish("partial", 0, 2)
+search.setloclist(opts)
+latest:finish(nil, 0, 1)
+flush()
+assert(#messages == 4 and vim.fn.getqflist()[1].text == "TODO: partial")
+assert(#vim.fn.getloclist(0) == 0 and vim.fn.getloclist(0, fields).id ~= loc.id)
+messages = {}
 
 -- A missing replacement command cancels the queued job without reserving
 -- a new history entry or changing the user's current list.

@@ -1,7 +1,7 @@
 --- @class Util
 local M = {}
 
---- Return a highlight group's colors as hex strings for use in :highlight commands.
+--- Return a highlight group's colors as hex strings for contrast calculations.
 function M.get_hl(name)
   -- Follow links to the active theme color and leave missing fallback groups undefined.
   if vim.fn.hlexists(name) == 0 then
