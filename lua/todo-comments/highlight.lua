@@ -143,7 +143,9 @@ end
 ---@return boolean
 function M.is_comment(buf, row, col)
   if vim.treesitter.highlighter.active[buf] then
-    local captures = vim.treesitter.get_captures_at_pos(buf, row, col)
+    -- Both APIs use zero-based byte positions. The 0.12 helper is deprecated in 0.13.
+    local ts = vim.treesitter
+    local captures = ts.get_captures and ts.get_captures(buf, { row, col }) or ts.get_captures_at_pos(buf, row, col)
     for _, c in ipairs(captures) do
       if c.capture == "comment" or c.capture:match("^comment%.") then
         return true

@@ -75,11 +75,18 @@ vim.bo[buf].filetype = "lua"
 api.nvim_buf_set_lines(buf, 0, -1, false, { "", "local s = 'TODO'", "-- TODO" })
 vim.treesitter.start(buf, "lua")
 vim.treesitter.get_parser(buf, "lua"):parse()
+-- Simulate removal of the old API where the new one exists. Exercise the
+-- real parser on both versions, including the 0.12 compatibility path.
+local legacy = vim.treesitter.get_captures_at_pos
+if vim.treesitter.get_captures then
+  vim.treesitter.get_captures_at_pos = nil
+end
 highlight.attach()
 assert(not highlight.is_comment(buf, 1, 11) and highlight.is_comment(buf, 2, 3))
 api.nvim_win_set_cursor(0, { 1, 0 })
 todo.jump_next()
 assert(vim.deep_equal(api.nvim_win_get_cursor(0), { 3, 3 }))
+vim.treesitter.get_captures_at_pos = legacy
 
 -- Verify the Ex command and the direct Lua API at the picker boundary.
 local picker_opts
