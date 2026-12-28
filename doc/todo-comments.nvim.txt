@@ -144,6 +144,10 @@ By default a marker is a configured keyword or alias followed by a colon.
 
 MATCHING AND HIGHLIGHTING ~
 
+After an edit, wait for the highlight throttle before inspecting signs. If a
+syntax check sees the text change mid-pass, the next redraw checks the edited
+rows again. Jump columns and highlight ranges use byte offsets.
+
 With `highlight.comments_only = true`, highlighting and jumps use the active
 Tree-sitter highlighter or Vim syntax to identify comments. Project searches
 use a text pattern and may also find keywords in strings and documentation.

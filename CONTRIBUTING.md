@@ -110,6 +110,10 @@ description such as `fix(search): preserve the invoking window`.
 
 ## Matching and positions
 
+In [matching.lua](tests/matching.lua), change the text during a syntax
+lookup to test invalidation. Check the row cache as well as signs. A clean
+cache entry can hide a new marker even when no old extmark was painted.
+
 - Default ripgrep list searches read a filename through its NUL terminator, then parse only the
   metadata and text up to LF. Text-mode CRLF normalization would corrupt POSIX filenames.
   [Path tests](tests/paths.lua) follow actual quickfix and location-list entries after a directory

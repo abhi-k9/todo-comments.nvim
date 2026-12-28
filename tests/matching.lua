@@ -33,6 +33,23 @@ api.nvim_buf_set_text(buf, 2, 3, 2, 8, { "ordinary" })
 highlight.highlight(buf, 2, 2)
 assert(vim.deep_equal(signs(), { before[1], before[3] }))
 
+-- A syntax lookup for a continuation can invalidate this very row. Even
+-- an unmatched line must stay dirty when its old text has been replaced.
+api.nvim_buf_set_lines(buf, 0, -1, false, { "-- TODO: parent", "-- ordinary" })
+local is_comment = highlight.is_comment
+highlight.is_comment = function(_, row)
+  if row == 1 then
+    api.nvim_buf_set_lines(buf, 1, 2, false, { "-- FIXME: new" })
+    return false
+  end
+  return true
+end
+highlight.highlight(buf, 0, 1)
+highlight.is_comment = is_comment
+assert(not highlight.state[buf].valid[1], "marked the replaced row clean")
+highlight.highlight(buf, 0, 1)
+assert(#signs() == 2)
+
 -- Entering an excluded filetype clears both namespaces. An edit while
 -- excluded must not prevent reattachment when the filetype changes back.
 todo.setup({ highlight = { throttle = 5, exclude = { "text" }, comments_only = false } })

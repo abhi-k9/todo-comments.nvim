@@ -337,7 +337,8 @@ function M.highlight(buf, first, last)
 
     -- An intervening edit invalidates the snapshot. The edit callback schedules
     -- a fresh pass, so leave the remaining rows dirty instead of painting stale offsets.
-    if start and tick ~= vim.api.nvim_buf_get_changedtick(buf) then
+    -- A continuation lookup can change the buffer even without a match.
+    if not vim.api.nvim_buf_is_loaded(buf) or tick ~= vim.api.nvim_buf_get_changedtick(buf) then
       return
     end
     local opts = Config.options.keywords[kw]
