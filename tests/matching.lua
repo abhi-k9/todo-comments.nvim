@@ -47,8 +47,16 @@ end
 highlight.highlight(buf, 0, 1)
 highlight.is_comment = is_comment
 assert(not highlight.state[buf].valid[1], "marked the replaced row clean")
+-- Query the new text immediately, before the next screen redraw.
 highlight.highlight(buf, 0, 1)
 assert(#signs() == 2)
+
+-- A jump immediately after an edit must skip the new string literal.
+api.nvim_buf_set_lines(buf, 0, -1, false, { "", "local x = 'TODO: string'", "-- FIXME: jump" })
+api.nvim_win_set_cursor(0, { 1, 0 })
+todo.jump_next()
+assert(vim.deep_equal(api.nvim_win_get_cursor(0), { 3, 3 }))
+api.nvim_buf_set_lines(buf, 0, -1, false, { "-- TODO: first", "-- FIXME: second" })
 
 -- Entering an excluded filetype clears both namespaces. An edit while
 -- excluded must not prevent reattachment when the filetype changes back.

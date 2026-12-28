@@ -142,10 +142,18 @@ end
 --- Check a zero-based byte position using Tree-sitter or Vim syntax.
 ---@return boolean
 function M.is_comment(buf, row, col)
-  if vim.treesitter.highlighter.active[buf] then
-    -- Both APIs use zero-based byte positions. The 0.12 helper is deprecated in 0.13.
-    local ts = vim.treesitter
-    local captures = ts.get_captures and ts.get_captures(buf, { row, col }) or ts.get_captures_at_pos(buf, row, col)
+  local ts = vim.treesitter
+  local highlighter = ts.highlighter.active[buf]
+  if highlighter then
+    local captures
+    if ts.get_captures then
+      captures = ts.get_captures(buf, { row, col })
+    else
+      -- The 0.12 helper reads the last parsed tree. Match the range refresh
+      -- in 0.13 so a jump or redraw right after an edit sees the new text.
+      highlighter.tree:parse({ row, col, row, col + 1 })
+      captures = ts.get_captures_at_pos(buf, row, col)
+    end
     for _, c in ipairs(captures) do
       if c.capture == "comment" or c.capture:match("^comment%.") then
         return true
